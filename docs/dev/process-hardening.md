@@ -65,5 +65,5 @@ no product cleanup change or weakened registry assertion.
 
 The full integration suite keeps real pinned-archive/license and native self-test
 entry-point checks in tests/integration/test_native_acceptance.py. Their bodies
-are unchanged from the earlier unit location. Private automatic source jobs
-run asset-independent units only; public/manual full suites retain both checks.
+are unchanged from the earlier unit location. The private automatic light check
+runs units only, without native assets; public/manual full suites retain both checks.

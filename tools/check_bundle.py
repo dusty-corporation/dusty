@@ -1,6 +1,7 @@
 """Fail closed on prohibited Qt DLLs, models and incorrect executable types."""
 
 import argparse
+import hashlib
 import json
 import struct
 import sys
@@ -9,7 +10,13 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.helper_programs import load_programs  # noqa: E402
+from tools.extension_files import bundled_model_findings  # noqa: E402
+from tools.helper_programs import (  # noqa: E402
+    OWN_BIN_FOLDERS,
+    ReadyMadePinsError,
+    load_programs,
+    load_ready_made_programs,
+)
 
 
 def check(bundle: Path) -> list[str]:
@@ -76,6 +83,41 @@ def check(bundle: Path) -> list[str]:
     ):
         if not (bundle / relative).is_file():
             findings.append(f"Missing required bundle file: {relative}")
+    # Extension models the app ships must match their pins (none without extensions).
+    findings += bundled_model_findings(bundle / "resources", bundle / "licenses")
+    findings += ready_made_findings(bundle, load_ready_made_programs())
+    return findings
+
+
+def ready_made_findings(bundle: Path, natives) -> list[str]:  # noqa: ANN001
+    """bin holds the app's own folders and each add-on ready-made program's folder only;
+    a program's folder holds exactly its pinned Windows files, each with its SHA-256."""
+    findings: list[str] = []
+    root = bundle / "bin"
+    if not root.is_dir():
+        return findings
+    known = set(OWN_BIN_FOLDERS) | {program.folder for program in natives}
+    for path in sorted(root.iterdir()):
+        if path.is_dir() and path.name not in known:
+            findings.append(f"Unexpected bin folder: bin/{path.name}")
+    for program in natives:
+        try:
+            files = program.files("win32")
+        except ReadyMadePinsError as error:
+            findings.append(str(error))
+            continue
+        folder = root / program.folder
+        found = {path.name for path in folder.iterdir()} if folder.is_dir() else set()
+        for name in sorted(found - {item.name for item in files}):
+            findings.append(f"Not a pinned file of {program.name}: bin/{program.folder}/{name}")
+        for item in files:
+            path = folder / item.name
+            if item.name not in found:
+                findings.append(
+                    f"Missing pinned file of {program.name}: bin/{program.folder}/{item.name}"
+                )
+            elif hashlib.sha256(path.read_bytes()).hexdigest() != item.sha256:
+                findings.append(f"Differs from its pin: bin/{program.folder}/{item.name}")
     return findings
 
 

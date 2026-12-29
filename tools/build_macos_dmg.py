@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -48,8 +49,14 @@ IMAGE_FORMAT = "ULMO"
 EXPECTED_ITEMS = frozenset({"Dusty.app", "Applications"})
 
 
-def image_name(version: str) -> str:
-    return f"Dusty-{version}-macos-arm64.dmg"
+# Another build may pass its own volume name and file name prefix; Dusty's by default.
+NAME_PREFIX = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*")
+
+
+def image_name(version: str, prefix: str = "Dusty") -> str:
+    if not NAME_PREFIX.fullmatch(prefix):
+        raise BuildError("The image name prefix may hold letters, digits and single hyphens")
+    return f"{prefix}-{version}-macos-arm64.dmg"
 
 
 def run(args: list[str]) -> str:
@@ -146,6 +153,8 @@ def build_dmg(
     identity: str = "-",
     root: Path = ROOT,
     bundle_id: str = BUNDLE_ID,
+    volume_name: str = VOLUME_NAME,
+    name_prefix: str = "Dusty",
 ) -> dict:
     if sys.platform != "darwin":
         raise BuildError("Building the disk image needs macOS")
@@ -156,7 +165,7 @@ def build_dmg(
     check_app(app, version, bundle_id)
     expected = tree_hashes(app)
     output.mkdir()
-    image = output / image_name(version)
+    image = output / image_name(version, name_prefix)
     with tempfile.TemporaryDirectory(dir=output, prefix=".work-") as scratch_name:
         scratch = Path(scratch_name)
         source = scratch / "image"
@@ -168,7 +177,7 @@ def build_dmg(
                 "create",
                 "-quiet",
                 "-volname",
-                VOLUME_NAME,
+                volume_name,
                 "-srcfolder",
                 str(source),
                 "-fs",
@@ -209,10 +218,17 @@ def main(argv: list[str] | None = None) -> int:
         "--identity", default="-", help="codesign identity for the image (default: unsigned)"
     )
     parser.add_argument("--bundle-id", default=BUNDLE_ID, help="expected app identity")
+    parser.add_argument("--volume-name", default=VOLUME_NAME, help="the mounted image's name")
+    parser.add_argument("--name-prefix", default="Dusty", help="the image file's name prefix")
     args = parser.parse_args(argv)
     try:
         manifest = build_dmg(
-            args.app, args.output, identity=args.identity, bundle_id=args.bundle_id
+            args.app,
+            args.output,
+            identity=args.identity,
+            bundle_id=args.bundle_id,
+            volume_name=args.volume_name,
+            name_prefix=args.name_prefix,
         )
     except BuildError as error:
         print(f"Disk image failed: {error}", file=sys.stderr)

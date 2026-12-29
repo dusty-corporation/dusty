@@ -51,6 +51,54 @@ def fake_app(folder: Path, *, bundle_id=BUNDLE_ID, version=None, sign=False) -> 
 
 def test_image_name_follows_the_release_naming():
     assert dmg.image_name("1.2.3") == "Dusty-1.2.3-macos-arm64.dmg"
+    # Another build may pass its own prefix: letters, digits and single hyphens.
+    assert dmg.image_name("1.2.3", "Notes-Edition") == "Notes-Edition-1.2.3-macos-arm64.dmg"
+    for prefix in ("", "-Notes", "Notes--Edition", "Notes/Edition", "Notes Edition"):
+        with pytest.raises(BuildError, match="prefix"):
+            dmg.image_name("1.2.3", prefix)
+
+
+@darwin_only
+def test_another_build_names_its_image_and_volume(tmp_path):
+    app = fake_app(tmp_path / "src", sign=True)
+    manifest = dmg.build_dmg(
+        app,
+        tmp_path / "out",
+        root=tmp_path / "elsewhere",
+        volume_name="Notes Edition",
+        name_prefix="Notes-Edition",
+    )
+    image = tmp_path / "out" / f"Notes-Edition-{project_version()}-macos-arm64.dmg"
+    assert manifest["image"] == image.name and image.is_file()
+    shown = subprocess.run(
+        [dmg.HDIUTIL, "imageinfo", "-plist", str(image)],
+        env=dmg.TOOL_ENV,
+        check=True,
+        capture_output=True,
+    ).stdout
+    mounted = subprocess.run(
+        [dmg.HDIUTIL, "attach", "-readonly", "-nobrowse", "-noautoopen", "-plist", str(image)],
+        env=dmg.TOOL_ENV,
+        check=True,
+        capture_output=True,
+    ).stdout
+    import plistlib
+
+    points = [
+        entity["mount-point"]
+        for entity in plistlib.loads(mounted)["system-entities"]
+        if "mount-point" in entity
+    ]
+    try:
+        assert shown and [Path(point).name for point in points] == ["Notes Edition"]
+    finally:
+        for point in points:
+            subprocess.run(
+                [dmg.HDIUTIL, "detach", "-quiet", "-force", point],
+                env=dmg.TOOL_ENV,
+                capture_output=True,
+                check=False,
+            )
 
 
 def test_source_must_be_a_real_dusty_app(tmp_path):

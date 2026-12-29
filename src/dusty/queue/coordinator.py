@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from dusty import extensions
-from dusty.core import BatchOptions, FailureCode, Job, JobStatus
+from dusty.core import BatchOptions, FailureCode, Job, JobStatus, Transcript
 from dusty.core.types import Cancellation, CollisionPolicy, EngineBackend
 from dusty.engine.binaries import ffmpeg_path, ffprobe_path, gpu_backend, whisper_path
 from dusty.models import Model, ModelCorrupt, ModelMissing, ModelRegistry, can_translate
@@ -78,6 +78,18 @@ def cleanup_orphaned_work(work_root: Path) -> None:
             cleanup_owned(candidate, protected=protected, work_root=work_root)
 
 
+def failure_code(exc: BaseException) -> str:
+    """The fixed code the log gives a failed engine: its StageFailed reason, else
+    out_of_memory, os_error or unexpected; never an exception's name or text."""
+    if isinstance(exc, extensions.StageFailed):
+        return exc.reason
+    if isinstance(exc, MemoryError):
+        return "out_of_memory"
+    if isinstance(exc, OSError):
+        return "os_error"
+    return "unexpected"
+
+
 def engine_prompt(options: BatchOptions) -> tuple[str, bool]:
     """The engine prompt, and whether to carry it through the whole recording.
 
@@ -129,6 +141,10 @@ class Coordinator:
             option = found.option(stage.option)
             if stage.option not in options.extension_options or option is None:
                 continue
+            if option.requires is not None and option.requires not in options.extension_options:
+                continue
+            if option.key in found.excluded(options.extension_options):
+                continue
             if not option.supported():
                 _LOG.warning(
                     "job_id=%s stage_skipped stage=%s reason=unsupported", job.id, stage.option
@@ -147,6 +163,119 @@ class Coordinator:
                     continue
             chosen.append((stage, model))
         return chosen
+
+    def _engine(
+        self, job: Job, options: BatchOptions
+    ) -> tuple[extensions.Engine, Path, Path] | None:
+        """The extension engine whose option is on, with its verified model and the
+        verified voice detection model; None when Whisper transcribes the job.
+
+        Never for a translation. An option this computer does not support never
+        runs, even from a restored queue. A model removed or damaged after Start
+        costs only the engine: Whisper transcribes the job and the list says so.
+        """
+        if options.task != "transcribe":
+            return None
+        found = extensions.active()
+        for engine in found.engines:
+            option = found.option(engine.option)
+            if engine.option not in options.extension_options or option is None:
+                continue
+            if option.requires is not None and option.requires not in options.extension_options:
+                continue
+            if option.key in found.excluded(options.extension_options):
+                continue
+            if option.model is None or not option.supported():
+                _LOG.warning(
+                    "job_id=%s engine_skipped engine=%s reason=unsupported", job.id, engine.option
+                )
+                continue
+            try:
+                return engine, self.registry.extra_path(option.model), self.registry.vad_path()
+            except (ModelMissing, ModelCorrupt) as exc:
+                job.stage_failed = engine.failed
+                reason = "model_missing" if isinstance(exc, ModelMissing) else "model_corrupt"
+                _LOG.warning(
+                    "job_id=%s engine_failed engine=%s reason=%s", job.id, engine.option, reason
+                )
+                return None
+        return None
+
+    def _engine_transcript(
+        self,
+        job: Job,
+        chosen: tuple[extensions.Engine, Path, Path],
+        wav: Path,
+        work: Path,
+        owned: OwnedWork,
+        backend: EngineBackend,
+        threads: int,
+        duration_sec: float,
+        cancel: Cancellation | None,
+        progress: Callable[[float], None],
+    ) -> Transcript | None:
+        """The engine's transcript, or None when it failed and Whisper is to run.
+
+        A cancel marks the job cancelled. Any failure, StageFailed or another
+        exception, shows the engine's text in the list; the log names only
+        StageFailed's fixed reason or the exception's type, never its text, so a
+        job is never lost to an engine. The transcript's backend is where the engine
+        ran; a graphics card job it finished on the processor is marked so, as a
+        Whisper GPU fallback is.
+        """
+        engine, model, vad_model = chosen
+        started = time.monotonic()
+        try:
+            transcript = engine.run(
+                extensions.EngineInput(
+                    job.id,
+                    wav,
+                    work,
+                    owned.record,
+                    model,
+                    vad_model,
+                    backend != "cpu",
+                    threads,
+                    duration_sec,
+                    cancel,
+                    progress,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - Whisper takes over; only a fixed code is logged
+            failed = exc if isinstance(exc, extensions.StageFailed) else None
+            if (failed is not None and failed.cancelled) or (
+                cancel is not None and cancel.is_set()
+            ):
+                job.status = JobStatus.CANCELLED
+                return None
+            job.stage_failed = engine.failed
+            code = failed.exit_code if failed is not None else None
+            if code is None:
+                _LOG.warning(
+                    "job_id=%s engine_failed engine=%s reason=%s",
+                    job.id,
+                    engine.option,
+                    failure_code(exc),
+                )
+            else:
+                _LOG.warning(
+                    "job_id=%s engine_failed engine=%s reason=%s exit_code=%d",
+                    job.id,
+                    engine.option,
+                    failure_code(exc),
+                    code,
+                )
+            return None
+        job.backend_used = transcript.backend
+        job.gpu_fallback = backend != "cpu" and transcript.backend == "cpu"
+        _LOG.info(
+            "job_id=%s engine=%s backend=%s engine_sec=%.3f",
+            job.id,
+            engine.option,
+            transcript.backend,
+            time.monotonic() - started,
+        )
+        return transcript
 
     @prevent_sleep()
     def run_batch(
@@ -217,6 +346,10 @@ class Coordinator:
                 skip_existing = decision == "skip"
             elif prior and options.collision in {"skip", "ask"}:
                 skip_existing = True
+            # A language chosen for this file alone, to run it again in; an
+            # English-only model keeps English.
+            if job.language and not self.registry.manifest.models[options.model_id].english_only:
+                current_options = replace(current_options, language=job.language)
             # Skip, an Ask answered with Skip, or an Ask with nobody to answer is
             # decided before any probing, decoding or inference, so no native
             # process starts for a file that is skipped.
@@ -238,6 +371,7 @@ class Coordinator:
                 job.stage_failed = None
                 job.transcript = None
                 job.written = {}
+                job.detected_language = None
                 if skip_existing:
                     job.failure = FailureCode.OUTPUT_EXISTS_SKIPPED
                     job.status = JobStatus.SKIPPED
@@ -268,6 +402,68 @@ class Coordinator:
         _LOG.info("job_id=%s status=%s", job.id, job.status.value)
         if callback:
             callback(job)
+
+    def _language(
+        self,
+        job: Job,
+        options: BatchOptions,
+        backend: EngineBackend,
+        work: Path,
+        owned: OwnedWork,
+        cancel: Cancellation | None,
+        changed: Callable[[], None],
+    ) -> str:
+        """The language for the run: the chosen one, or what the probe finds at the first
+        speech, or "auto" when the probe gives nothing (ADR 0049). Never fails the file."""
+        from dusty.engine import language as probe
+
+        if (
+            not probe.should_probe(
+                language=options.language,
+                vad=options.vad,
+                duration_sec=job.duration_sec,
+            )
+            or self.registry.manifest.models[options.model_id].english_only
+        ):
+            return options.language
+        try:
+            vad_model = self.registry.vad_path()
+            model = self.registry.model_path(options.model_id)
+        except (ModelMissing, ModelCorrupt, OSError):
+            # Without the voice detection model, or one that cannot be read, the language
+            # is found as before.
+            return options.language
+        if backend == "metal":
+            from dusty.platform import virtual_mac
+
+            # Metal never starts inside a virtual Mac (engine/whisper.py), so neither
+            # does the probe there; the processor engine finds the language instead.
+            if virtual_mac.is_virtual_mac():
+                backend = "cpu"
+        job.finding_language = True
+        changed()
+        try:
+            piece = work / "probe.wav"
+            written = probe.write_piece(work / "audio.wav", piece)
+            # Recorded once written, so the work area's cleanup removes it.
+            owned.record("probe.wav")
+            if not written:
+                return options.language
+            found = probe.probe_language(
+                whisper_path(self.paths.bin_dir, backend),
+                model,
+                vad_model,
+                piece,
+                threads=options.threads,
+                backend=backend,
+                cancel=cancel,
+            )
+        except OSError:
+            found = None
+        finally:
+            job.finding_language = False
+            changed()
+        return found or options.language
 
     def _run_one(
         self,
@@ -347,62 +543,92 @@ class Coordinator:
                 job.progress = value
                 changed()
 
-            prompt, carry = engine_prompt(options)
-            try:
-                result = run_whisper(
-                    executable,
-                    model,
+            transcript = None
+            engine = self._engine(job, options)
+            if engine is not None:
+                transcript = self._engine_transcript(
+                    job,
+                    engine,
                     wav,
-                    work / "raw",
-                    model_id=options.model_id,
-                    task=options.task,
-                    language=options.language,
-                    threads=options.threads,
-                    duration_sec=probe.duration_sec,
-                    backend=backend,
-                    vad_model=vad,
-                    prompt=prompt,
-                    cancel=cancel,
-                    on_progress=progress,
-                    carry_prompt=carry,
+                    work,
+                    owned,
+                    backend,
+                    options.threads,
+                    probe.duration_sec,
+                    cancel,
+                    progress,
                 )
-            except EngineError as exc:
-                if backend == "cpu" or not exc.gpu_error or (cancel and cancel.is_set()):
-                    raise
-                job.gpu_fallback = True
-                job.progress = 0.0
-                backend = "cpu"
-                result = run_whisper(
-                    whisper_path(self.paths.bin_dir, "cpu"),
-                    model,
-                    wav,
-                    work / "raw",
-                    model_id=options.model_id,
-                    task=options.task,
-                    language=options.language,
-                    threads=options.threads,
-                    duration_sec=probe.duration_sec,
-                    backend="cpu",
-                    vad_model=vad,
-                    prompt=prompt,
-                    cancel=cancel,
-                    on_progress=progress,
-                    carry_prompt=carry,
+                if job.status == JobStatus.CANCELLED:
+                    return
+                if transcript is None:
+                    job.progress = 0.0
+                    changed()
+            if transcript is None:
+                language = self._language(job, options, backend, work, owned, cancel, changed)
+                prompt, carry = engine_prompt(options)
+                try:
+                    result = run_whisper(
+                        executable,
+                        model,
+                        wav,
+                        work / "raw",
+                        model_id=options.model_id,
+                        task=options.task,
+                        language=language,
+                        threads=options.threads,
+                        duration_sec=probe.duration_sec,
+                        backend=backend,
+                        vad_model=vad,
+                        prompt=prompt,
+                        cancel=cancel,
+                        on_progress=progress,
+                        carry_prompt=carry,
+                    )
+                except EngineError as exc:
+                    if backend == "cpu" or not exc.gpu_error or (cancel and cancel.is_set()):
+                        raise
+                    job.gpu_fallback = True
+                    job.progress = 0.0
+                    backend = "cpu"
+                    # The processor run finds the language again for itself, whatever
+                    # the graphics probe said (ADR 0049).
+                    language = self._language(job, options, backend, work, owned, cancel, changed)
+                    result = run_whisper(
+                        whisper_path(self.paths.bin_dir, "cpu"),
+                        model,
+                        wav,
+                        work / "raw",
+                        model_id=options.model_id,
+                        task=options.task,
+                        language=language,
+                        threads=options.threads,
+                        duration_sec=probe.duration_sec,
+                        backend="cpu",
+                        vad_model=vad,
+                        prompt=prompt,
+                        cancel=cancel,
+                        on_progress=progress,
+                        carry_prompt=carry,
+                    )
+                job.backend_used = backend
+                _LOG.info(
+                    "job_id=%s model=%s backend=%s decode_sec=%.3f "
+                    "process_sec=%.3f first_progress_sec=%.3f",
+                    job.id,
+                    options.model_id,
+                    backend,
+                    decode_sec,
+                    result.process_sec,
+                    result.first_progress_sec or 0.0,
                 )
-            job.backend_used = backend
-            _LOG.info(
-                "job_id=%s model=%s backend=%s decode_sec=%.3f "
-                "process_sec=%.3f first_progress_sec=%.3f",
-                job.id,
-                options.model_id,
-                backend,
-                decode_sec,
-                result.process_sec,
-                result.first_progress_sec or 0.0,
-            )
-            for name, milliseconds in result.timings_ms.items():
-                _LOG.info("job_id=%s timing_%s_ms=%.3f", job.id, name, milliseconds)
-            transcript = result.transcript
+                for name, milliseconds in result.timings_ms.items():
+                    _LOG.info("job_id=%s timing_%s_ms=%.3f", job.id, name, milliseconds)
+                if result.bad_bytes:
+                    # The engine wrote bytes that are not UTF-8; they were dropped
+                    # and the rest of the transcript kept (ISSUE-067).
+                    _LOG.info("job_id=%s engine_bad_bytes=%d", job.id, result.bad_bytes)
+                transcript = result.transcript
+            job.detected_language = transcript.language
             # SPEC 5.9 hook after parsing, before export: extension stages.
             # Text translation is still not implemented.
             for stage, stage_model in stages:
@@ -421,6 +647,7 @@ class Coordinator:
                             options.threads,
                             cancel,
                             progress,
+                            options.extension_options,
                         )
                     )
                     _LOG.info(
@@ -434,13 +661,22 @@ class Coordinator:
                         job.status = JobStatus.CANCELLED
                         return
                     # The transcript is still written, without what the stage adds.
-                    job.stage_failed = stage.failed
-                    _LOG.warning(
-                        "job_id=%s stage_failed stage=%s reason=%s",
-                        job.id,
-                        stage.option,
-                        exc.reason,
-                    )
+                    job.stage_failed = extensions.failed_text(stage, exc.reason)
+                    if exc.exit_code is None:
+                        _LOG.warning(
+                            "job_id=%s stage_failed stage=%s reason=%s",
+                            job.id,
+                            stage.option,
+                            exc.reason,
+                        )
+                    else:
+                        _LOG.warning(
+                            "job_id=%s stage_failed stage=%s reason=%s exit_code=%d",
+                            job.id,
+                            stage.option,
+                            exc.reason,
+                            exc.exit_code,
+                        )
             job.stage_status = None
             job.status = JobStatus.EXPORTING
             changed()

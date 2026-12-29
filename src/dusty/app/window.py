@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMenu,
@@ -87,7 +88,7 @@ from .dialogs import (
     TextDialog,
     WelcomeDialog,
 )
-from .model_manager import VOICE_ID, ModelManager, extra_ids
+from .model_manager import VOICE_ID, ModelManager, bundled_ids, extra_ids
 from .presentation import TERMINAL, counts, eta_seconds, overall_progress
 from .table import ProgressDelegate, QueueModel
 from .theme import application_icon, apply_theme
@@ -261,7 +262,7 @@ class MainWindow(QMainWindow):
             # Hidden greeting state exists only where the greeting exists (not on Mac).
             self._title_clicks = 0
             self._title_click_started = 0.0
-        self.setWindowTitle(M.APP_NAME)
+        self.setWindowTitle(self.extensions.name or M.APP_NAME)
         self.setWindowIcon(application_icon())
         self.resize(1060, 780)
         self.setMinimumSize(800, 640)
@@ -300,12 +301,57 @@ class MainWindow(QMainWindow):
             combo.addItem(label, key)
         return combo
 
+    def _choice_list(self, choice: extensions.Choice, layout: QVBoxLayout) -> QComboBox:
+        """An extension option's list, with its name and help, under the option's box."""
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(22, 0, 0, 0)
+        combo = self._combo(dict(choice.values), choice.label)
+        name = QLabel(choice.label)
+        name.setBuddy(combo)
+        row_layout.addWidget(name)
+        row_layout.addWidget(combo)
+        row_layout.addStretch(1)
+        layout.addWidget(row)
+        choice_help = self._label(choice.help)
+        choice_help.setIndent(22)
+        layout.addWidget(choice_help)
+        return combo
+
+    def _held_choices(self, *, on_only: bool) -> set[str]:
+        """The extension choices away from their default, as ``key=value``."""
+        found = set()
+        for option in self.extensions.options:
+            combo = self.extension_choices.get(option.key)
+            if option.choice is None or combo is None:
+                continue
+            if on_only and (
+                not self._extension_on(option) or self._extension_excluded(option.choice.key)
+            ):
+                continue
+            entry = extensions.held(option.choice, combo.currentData())
+            if entry is not None:
+                found.add(entry)
+        return found
+
+    def _choice_summary(self, option: extensions.Option) -> str:
+        """What the summary adds after an option for its list's value; empty for the default."""
+        combo = self.extension_choices.get(option.key)
+        if option.choice is None or combo is None:
+            return ""
+        if self._extension_excluded(option.choice.key):
+            return ""
+        value = combo.currentData()
+        if extensions.held(option.choice, value) is None:
+            return ""
+        return ", " + option.choice.summary.format(value=value)
+
     def _build(self) -> None:
         body = QWidget()
         layout = QVBoxLayout(body)
         layout.setContentsMargins(28, 20, 28, 20)
         layout.setSpacing(12)
-        self.title = self._label(M.APP_NAME)
+        self.title = self._label(self.extensions.name or M.APP_NAME)
         self.title.setObjectName("title")
         if sys.platform == "win32":
             self.title.installEventFilter(self)
@@ -361,7 +407,7 @@ class MainWindow(QMainWindow):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(46)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column, width in ((1, 75), (2, 160), (3, 110), (4, 75), (5, 110)):
+        for column, width in ((1, 75), (2, 160), (3, 110), (4, 75), (5, 110), (6, 110)):
             self.table.setColumnWidth(column, width)
         self.table.setItemDelegateForColumn(3, ProgressDelegate(self.table))
         self.table.clicked.connect(self._table_clicked)
@@ -523,8 +569,9 @@ class MainWindow(QMainWindow):
         self.extras_unavailable = self._label(M.TEXT_EXTRAS_NEED_FORMAT, warning=True)
         extras_layout.addWidget(self.extras_unavailable)
         form.addRow(M.TEXT_EXTRAS, extras)
-        # One check box per extension option; none without extensions.
+        # One check box per extension option, and the list of its choice; none without extensions.
         self.extension_boxes: dict[str, QCheckBox] = {}
+        self.extension_choices: dict[str, QComboBox] = {}
         self.extension_unavailable: dict[str, QLabel] = {}
         for option in self.extensions.options:
             option_box = QWidget()
@@ -537,6 +584,8 @@ class MainWindow(QMainWindow):
             option_help = self._label(option.help)
             option_help.setIndent(22)
             option_layout.addWidget(option_help)
+            if option.choice is not None:
+                self.extension_choices[option.key] = self._choice_list(option.choice, option_layout)
             unavailable = self._label(extensions.reason(option), warning=True)
             option_layout.addWidget(unavailable)
             form.addRow(option.row, option_box)
@@ -569,6 +618,10 @@ class MainWindow(QMainWindow):
         self.vad.setChecked(False)
         advanced_form.addRow(self.vad)
         advanced_form.addRow(self._label(M.VAD_HELP))
+        self.json_words = QCheckBox(M.JSON_WORDS)
+        self.json_words.setAccessibleName(M.JSON_WORDS)
+        advanced_form.addRow(self.json_words)
+        advanced_form.addRow(self._label(M.JSON_WORDS_HELP))
         form.addRow(self.advanced)
         self.advanced.hide()
         self.advanced_toggle.toggled.connect(self._toggle_advanced)
@@ -611,6 +664,8 @@ class MainWindow(QMainWindow):
         self.mark_unsure.toggled.connect(self._rules)
         for check in self.extension_boxes.values():
             check.toggled.connect(self._rules)
+        for combo in self.extension_choices.values():
+            combo.currentIndexChanged.connect(self._rules)
         self.theme_choice.currentIndexChanged.connect(self._theme_changed)
         for first, second in zip(
             (self.output_button, self.formats["txt"], self.formats["docx"], self.options_button),
@@ -647,7 +702,8 @@ class MainWindow(QMainWindow):
             help_menu.addAction(command.label, lambda run=command.run: run(self))
             for command in self.extensions.commands
         ]
-        self.about_action = help_menu.addAction(M.ABOUT, self.show_about)
+        about = M.ABOUT_NAMED.format(name=self.extensions.name) if self.extensions.name else M.ABOUT
+        self.about_action = help_menu.addAction(about, self.show_about)
         if sys.platform == "darwin":
             self._mac_menus(file_menu, tools, help_menu)
 
@@ -723,7 +779,9 @@ class MainWindow(QMainWindow):
 
     def show_about(self) -> None:
         lines = [line for about in self.extensions.about if (line := about())]
-        AboutDialog(__version__, self.open_notices, self, extra=tuple(lines)).exec()
+        AboutDialog(
+            __version__, self.open_notices, self, extra=tuple(lines), name=self.extensions.name
+        ).exec()
 
     def open_notices(self) -> None:
         NoticesDialog(self._notices_path(), self).exec()
@@ -837,7 +895,10 @@ class MainWindow(QMainWindow):
         self._missing_resume_model = (
             options.model_id if options.model_id not in self.installed else None
         )
-        self._apply_settings({**asdict(options), "vad_user_set": True})
+        # Settings hold the extension options as a list; a batch holds a frozenset.
+        restored = {**asdict(options), "vad_user_set": True}
+        restored["extension_options"] = sorted(options.extension_options)
+        self._apply_settings(restored)
         self._refresh()
 
     def _set_combo(self, combo: QComboBox, value) -> None:
@@ -878,13 +939,27 @@ class MainWindow(QMainWindow):
         if "formats" in settings:
             for key, checkbox in self.formats.items():
                 checkbox.setChecked(key in settings["formats"])
-        for key, box in (("time_markers", self.time_markers), ("mark_unsure", self.mark_unsure)):
+        for key, box in (
+            ("time_markers", self.time_markers),
+            ("mark_unsure", self.mark_unsure),
+            ("json_words", self.json_words),
+        ):
             if key in settings:
                 box.setChecked(settings[key] is True)
         # Extension options are held under one key, and only while on.
         chosen = settings.get("extension_options", [])
         for key, box in self.extension_boxes.items():
             box.setChecked(isinstance(chosen, list) and key in chosen)
+        held = (
+            [entry for entry in chosen if isinstance(entry, str)]
+            if isinstance(chosen, list)
+            else []
+        )
+        for option in self.extensions.options:
+            if option.choice is not None and option.key in self.extension_choices:
+                self._set_combo(
+                    self.extension_choices[option.key], extensions.chosen(option.choice, held)
+                )
         if "marker_minutes" in settings:
             self.marker_minutes.setValue(settings["marker_minutes"])
         if settings.get("unsure_level") in self.unsure_buttons:
@@ -937,18 +1012,28 @@ class MainWindow(QMainWindow):
                     "geometry": bytes(self.saveGeometry().toBase64().data()).decode("ascii"),
                 }
             )
-            # Only options that are on; those of extensions not installed here stay.
+            # Only options that are on, and choices away from their default; those of
+            # extensions not installed here stay.
             previous = settings.get("extension_options", [])
+            choice_keys = {option.choice.key for option in self.extensions.options if option.choice}
             kept = {
                 key
                 for key in (previous if isinstance(previous, list) else [])
-                if isinstance(key, str) and key not in self.extension_boxes
+                if isinstance(key, str)
+                and key not in self.extension_boxes
+                and key.partition("=")[0] not in choice_keys
             }
             kept |= {key for key, box in self.extension_boxes.items() if box.isChecked()}
+            kept |= self._held_choices(on_only=False)
             if kept:
                 settings["extension_options"] = sorted(kept)
             else:
                 settings.pop("extension_options", None)
+            # Saved only while on, so settings without it are as before.
+            if self.json_words.isChecked():
+                settings["json_words"] = True
+            else:
+                settings.pop("json_words", None)
             save_settings(self.paths.user_dir / "settings.json", settings)
             self.settings = settings
             return True
@@ -980,8 +1065,38 @@ class MainWindow(QMainWindow):
         )
         self.open_model_manager(focus_id=target)
 
-    def _extension_on(self, option: extensions.Option) -> bool:
-        return option.supported() and self.extension_boxes[option.key].isChecked()
+    def _extension_on(self, option: extensions.Option, *, excluded: bool = True) -> bool:
+        return (
+            option.supported()
+            and self.extension_boxes[option.key].isChecked()
+            and self._extension_usable(option, excluded=excluded)
+        )
+
+    def _english_engine_on(self) -> bool:
+        """True while the option of an English-only extension engine is on."""
+        return any(
+            engine.english_only
+            and (option := self.extensions.option(engine.option)) is not None
+            and self._extension_on(option)
+            for engine in self.extensions.engines
+        )
+
+    def _extension_usable(self, option: extensions.Option, *, excluded: bool = True) -> bool:
+        """False while the option this one requires is off or missing, or while an
+        option that excludes it is on."""
+        if option.requires is not None:
+            required = self.extensions.option(option.requires)
+            if required is None or not self._extension_on(required, excluded=excluded):
+                return False
+        return not (excluded and self._extension_excluded(option.key))
+
+    def _extension_excluded(self, key: str) -> bool:
+        """True while an option that excludes this option or list key is on, read
+        without following exclusions, as a saved queue reads it."""
+        return any(
+            key in option.excludes and self._extension_on(option, excluded=False)
+            for option in self.extensions.options
+        )
 
     def _extension_missing(self) -> extensions.Option | None:
         """The first extension option that is on and needs a model not installed."""
@@ -1024,9 +1139,11 @@ class MainWindow(QMainWindow):
             if state == "installed" and key not in (VOICE_ID, *extra_ids())
         )
         self.vad_installed = statuses.get(VOICE_ID) == "installed"
+        # The model manager does not list bundled models; their state stays as checked.
+        bundled = bundled_ids(self.registry)
         self.extra_installed = frozenset(
             key for key in extra_ids() if statuses.get(key) == "installed"
-        )
+        ) | (self.extra_installed & bundled)
         self.model_choice.blockSignals(True)
         self.model_choice.clear()
         for key in self.installed:
@@ -1128,6 +1245,11 @@ class MainWindow(QMainWindow):
                 entry.triggered.connect(
                     lambda checked=False, chosen=job, run=item: self.run_action(run, chosen)
                 )
+        again = self._run_again_job()
+        if again is not None:
+            menu.addSeparator()
+            entry = menu.addAction(M.RUN_AGAIN)
+            entry.triggered.connect(lambda checked=False, chosen=again: self.run_again(chosen))
         menu.exec(self.table.viewport().mapToGlobal(point))
 
     def _job_actions(self) -> tuple[Job | None, list[extensions.Action]]:
@@ -1143,6 +1265,51 @@ class MainWindow(QMainWindow):
         ):
             return None, []
         return job, [item for item in self.extensions.actions if item.available(job)]
+
+    def _run_again_job(self) -> Job | None:
+        """The one selected file transcribed in this list, when the model can take a language."""
+        rows = self._selected_rows()
+        if len(rows) != 1 or self.running or not self.ready:
+            return None
+        job = self.model.jobs[rows[0]]
+        model = self.registry.manifest.models.get(self.model_choice.currentData())
+        if job.status != JobStatus.DONE or model is None or model.english_only:
+            return None
+        return job
+
+    def _language_codes(self) -> list[str]:
+        """The languages in the order the Language menu lists them, without Auto-detect."""
+        return [
+            self.language_choice.itemData(index)
+            for index in range(self.language_choice.count())
+            if self.language_choice.itemData(index) != "auto"
+        ]
+
+    def run_again(self, job: Job, language: str | None = None) -> None:
+        """Run one finished file again in a language the person chooses (ADR 0049).
+
+        Its outputs are treated as any other file's: the collision choice still applies.
+        """
+        if self._run_again_job() is not job:
+            return
+        codes = self._language_codes()
+        if language is None:
+            names = [M.language_name(code) for code in codes]
+            name, chosen = QInputDialog.getItem(
+                self, M.RUN_AGAIN_TITLE, M.RUN_AGAIN_LABEL, names, 0, False
+            )
+            if not chosen:
+                return
+            language = codes[names.index(name)]
+        if language not in codes:
+            return
+        job.language = language
+        job.status = JobStatus.QUEUED
+        job.failure = None
+        job.progress = 0.0
+        self.model.update_job(job)
+        self._refresh()
+        self.start_batch(only=job.id)
 
     def run_action(self, action: extensions.Action, job: Job) -> None:
         options = self._finished_options.get(job.id)
@@ -1205,8 +1372,12 @@ class MainWindow(QMainWindow):
             return
         model_id = self.model_choice.currentData()
         model = self.registry.manifest.models.get(model_id)
-        incompatible = model is not None and not can_translate(model)
-        english_only = bool(model and model.english_only)
+        # An extension engine that is English only, while its option is on, acts as an
+        # English-only model that cannot translate, and takes no prompt.
+        engine_english = self._english_engine_on()
+        incompatible = (model is not None and not can_translate(model)) or engine_english
+        english_only = bool(model and model.english_only) or engine_english
+        self.prompt.setEnabled(not engine_english)
         self.language_choice.setEnabled(not english_only and not self.running)
         if english_only and not self._english_forced:
             self._previous_language = self.language_choice.currentData() or "auto"
@@ -1267,7 +1438,9 @@ class MainWindow(QMainWindow):
             warning = M.VAD_MISSING
         elif model and missing is not None:
             warning = missing.model_missing
-        prompt = self.ready and (not self.installed or needs_voice or missing is not None)
+        # A bundled model that is missing or damaged cannot be downloaded again.
+        downloadable = missing is not None and missing.model not in bundled_ids(self.registry)
+        prompt = self.ready and (not self.installed or needs_voice or downloadable)
         self.download_recommended_button.setText(
             M.DOWNLOAD_RECOMMENDED.format(name=M.MODEL_TECHNICAL[recommended])
             if not self.installed
@@ -1320,9 +1493,17 @@ class MainWindow(QMainWindow):
         self.extras_unavailable.setVisible(not text_output)
         for box in (self.time_markers, self.mark_unsure):
             box.setEnabled(text_output)
+        self.json_words.setEnabled(self.formats["json"].isChecked())
         for option in self.extensions.options:
             supported = option.supported()
-            self.extension_boxes[option.key].setEnabled(supported)
+            usable = supported and self._extension_usable(option)
+            self.extension_boxes[option.key].setEnabled(usable)
+            if option.choice is not None and option.key in self.extension_choices:
+                self.extension_choices[option.key].setEnabled(
+                    usable
+                    and self.extension_boxes[option.key].isChecked()
+                    and not self._extension_excluded(option.choice.key)
+                )
             self.extension_unavailable[option.key].setVisible(not supported)
             if not supported:
                 self.extension_unavailable[option.key].setText(extensions.reason(option))
@@ -1353,7 +1534,7 @@ class MainWindow(QMainWindow):
             )
             + (", " + M.UNSURE_ON if text_output and self.mark_unsure.isChecked() else "")
             + "".join(
-                ", " + option.summary
+                ", " + option.summary + self._choice_summary(option)
                 for option in self.extensions.options
                 if self._extension_on(option)
             )
@@ -1640,9 +1821,11 @@ class MainWindow(QMainWindow):
             marker_minutes=self.marker_minutes.value(),
             mark_unsure=self.mark_unsure.isChecked(),
             unsure_level=self._unsure_level(),
+            json_words=self.formats["json"].isChecked() and self.json_words.isChecked(),
             extension_options=frozenset(
                 option.key for option in self.extensions.options if self._extension_on(option)
-            ),
+            )
+            | self._held_choices(on_only=True),
         )
 
     def _unsure_level(self) -> UnsureLevel:
@@ -1651,10 +1834,14 @@ class MainWindow(QMainWindow):
                 return cast(UnsureLevel, key)
         return "very"
 
-    def start_batch(self, *, retry_failed: bool = False) -> None:
+    def start_batch(self, *, retry_failed: bool = False, only: UUID | None = None) -> None:
         if not self.ready or self.running or not self.start_button.isEnabled():
             return
         options = self.batch_options()
+        if only is not None and options.collision == "skip":
+            # A file transcribed again has its own earlier transcripts; were they skipped,
+            # the click would do nothing. The person is asked instead (ADR 0049).
+            options = replace(options, collision="ask")
         from dusty.queue.outputs import output_targets
         from dusty.work_area import managed_destination
 
@@ -1684,7 +1871,8 @@ class MainWindow(QMainWindow):
         jobs = [
             replace(job, outputs=list(job.outputs))
             for job in self.model.jobs
-            if not retry_failed or job.status == JobStatus.FAILED
+            if (not retry_failed or job.status == JobStatus.FAILED)
+            and (only is None or job.id == only)
         ]
         self.batch = BatchWorker(self.paths, self.registry, jobs, options, self.vulkan_ok)
         for job in jobs:

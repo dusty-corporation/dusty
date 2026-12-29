@@ -28,6 +28,20 @@
    If none succeeded, use Done and read the plain failure reasons. Use
    **Clear finished** or add more recordings for another run.
 
+## The spoken language
+
+With **Auto-detect language**, Dusty first listens to the start of each recording
+longer than 30 seconds, finds the first speech and recognises its language there,
+then transcribes in that language. The status says **Finding the language** while
+it does. When a recording is done, the **Language** column shows the language it
+was transcribed in. If that is wrong, right-click the recording and choose
+**Run again in another language...** to transcribe it again in the language you
+pick. Your usual choice of what to do with existing transcripts still applies,
+except that a choice to skip them becomes a question, so the click never does
+nothing. With **Skip long silences** on, or a language chosen in Options, nothing
+is listened to first. Without the voice detection model, the language is found
+as before, from the start of the recording.
+
 ## Time markers and words that may be wrong
 
 Two options in Options, under **In Text and Word files**, change only Text and
@@ -46,6 +60,10 @@ choice. Captions and JSON are never changed by them.
   a short note. This is a hint, not a check: some marked words are right, and
   some mistakes are not marked, so still read the whole transcript. If a name is
   often wrong, add it to [vocabulary hints](vocabulary.md) and transcribe again.
+
+For JSON files, **Words with times in JSON** under **Advanced** in Options adds
+the spoken words, each with its start and end time, for use in other programs. It
+is off until you turn it on, and makes JSON files about ten times larger.
 
 ## Existing transcripts
 

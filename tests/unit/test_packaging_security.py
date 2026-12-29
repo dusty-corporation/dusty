@@ -6,6 +6,7 @@ import shutil
 import sys
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,9 +16,62 @@ if sys.platform != "win32":
         allow_module_level=True,
     )
 
-from tools import check_licenses, check_pe_imports, stage_microsoft_runtime  # noqa: E402
+from tools import (  # noqa: E402
+    check_licenses,
+    check_pe_imports,
+    helper_programs,
+    stage_microsoft_runtime,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def one_program_allowing(name: str, sha: str) -> tuple[SimpleNamespace, ...]:
+    """A program named dusty-x whose folder may hold _internal/<name> with this SHA-256."""
+    return (SimpleNamespace(name="dusty-x", vendor_pes=((f"_internal/{name}", sha),)),)
+
+
+def test_a_program_folder_needs_no_pinned_platform_pe_but_checks_those_it_holds(
+    tmp_path: Path, monkeypatch
+) -> None:
+    content = b"MZ-platform-test"
+    functions = ["WSAGetLastError", "getsockopt", "send"]
+    pins = {
+        "python312.dll": {"sha256": hashlib.sha256(content).hexdigest(), "ws2_32": functions},
+        "qt6core.dll": {"sha256": "0" * 64, "ws2_32": functions},
+    }
+    (tmp_path / "python312.dll").write_bytes(content)
+    monkeypatch.setattr(check_pe_imports, "imports", lambda _: {"ws2_32.dll": list(functions)})
+    assert check_pe_imports.check(tmp_path, pins, require_all=False)[0] == []
+    assert check_pe_imports.check(tmp_path, pins)[0] == ["Required pinned platform PE is missing"]
+    (tmp_path / "python312.dll").write_bytes(content + b"changed")
+    assert check_pe_imports.check(tmp_path, pins, require_all=False)[0] == [
+        "Platform PE hash or Winsock function set changed: python312.dll"
+    ]
+
+
+def test_a_program_may_carry_a_microsoft_named_pe_only_with_its_exact_hash(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bundle = tmp_path / "bundle"
+    built = bundle / "dusty-x/_internal/built.dll"
+    built.parent.mkdir(parents=True)
+    built.write_bytes(b"MZ-built-from-source")
+    monkeypatch.setattr(stage_microsoft_runtime, "microsoft_vendor", lambda p: p.suffix == ".dll")
+    monkeypatch.setattr(stage_microsoft_runtime, "imports", lambda p: {})
+    monkeypatch.setattr(
+        stage_microsoft_runtime, "runtime_pins", lambda: {"folder": "x", "files": {}}
+    )
+    sha = stage_microsoft_runtime.sha256(built)
+    monkeypatch.setattr(
+        helper_programs, "load_programs", lambda: one_program_allowing("built.dll", sha)
+    )
+    stage_microsoft_runtime.stage(bundle, tmp_path / "redist", tmp_path / "receipt.json")
+    monkeypatch.setattr(
+        helper_programs, "load_programs", lambda: one_program_allowing("built.dll", "0" * 64)
+    )
+    with pytest.raises(ValueError, match="Unapproved Microsoft PE"):
+        stage_microsoft_runtime.stage(bundle, tmp_path / "redist", tmp_path / "receipt.json")
 
 
 @pytest.mark.parametrize("mutation", ["none", "hash", "functions", "dns", "other-pe", "missing"])
@@ -81,13 +135,54 @@ def crt_evidence(tmp_path: Path, monkeypatch):
     return bundle, {"microsoft_runtime": [record]}
 
 
-@pytest.mark.parametrize(
-    "mutation",
-    ["none", "bytes", "receipt", "debug", "pdf", "terms", "other-ms", "unused", "owner-pin"],
-)
-def test_microsoft_exception_requires_evidence(crt_evidence, mutation: str) -> None:
+def test_a_renamed_crt_copy_is_checked_against_the_pinned_file(crt_evidence, monkeypatch) -> None:
+    """A wheel imports its CRT copy by a renamed name; staging fills it with the pinned file."""
     bundle, inventory = crt_evidence
     record = inventory["microsoft_runtime"][0]
+    renamed = "vcruntime140-0123456789abcdef0123456789abcdef.dll"
+    (bundle / "vcruntime140.dll").rename(bundle / renamed)
+    record["path"] = renamed
+    monkeypatch.setattr(
+        check_licenses, "crt_importers", lambda _: {f"{renamed}/{renamed}": ["app.exe"]}
+    )
+    actual = {
+        path.relative_to(bundle).as_posix(): path for path in bundle.rglob("*") if path.is_file()
+    }
+    assert check_licenses.check_microsoft(bundle, inventory, actual) == []
+    (bundle / renamed).write_bytes((bundle / renamed).read_bytes() + b"changed")
+    assert check_licenses.check_microsoft(bundle, inventory, actual)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "none",
+        "bytes",
+        "receipt",
+        "debug",
+        "pdf",
+        "terms",
+        "other-ms",
+        "unused",
+        "owner-pin",
+        "allowed-ms",
+        "allowed-ms-other-bytes",
+    ],
+)
+def test_microsoft_exception_requires_evidence(crt_evidence, monkeypatch, mutation: str) -> None:
+    bundle, inventory = crt_evidence
+    record = inventory["microsoft_runtime"][0]
+    if mutation.startswith("allowed-ms"):
+        # A Microsoft-named PE that a program's own entry allows by its exact hash.
+        built = bundle / "dusty-x/_internal/built.dll"
+        built.parent.mkdir(parents=True)
+        shutil.copyfile(bundle / "vcruntime140.dll", built)
+        sha = hashlib.sha256(built.read_bytes()).hexdigest()
+        if mutation == "allowed-ms-other-bytes":
+            sha = "0" * 64
+        monkeypatch.setattr(
+            check_licenses, "load_programs", lambda: one_program_allowing("built.dll", sha)
+        )
     if mutation == "bytes":
         record["sha256"] = "0" * 64
     elif mutation == "receipt":
@@ -112,7 +207,7 @@ def test_microsoft_exception_requires_evidence(crt_evidence, mutation: str) -> N
         path.relative_to(bundle).as_posix(): path for path in bundle.rglob("*") if path.is_file()
     }
     findings = check_licenses.check_microsoft(bundle, inventory, actual)
-    assert bool(findings) == (mutation != "none")
+    assert bool(findings) == (mutation not in {"none", "allowed-ms"})
     assert not check_licenses.allowed_license("unrelated", check_licenses.MSVC_LICENSE)
 
 

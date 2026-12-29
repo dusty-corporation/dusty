@@ -44,6 +44,12 @@ GUI smoke, offline self-test and Model Manager download WFP gates. Then run:
 The bootstrap refuses non-CI execution, downloads only the pinned official
 Inno Setup 6.7.3 compiler installer and checks its SHA-256 before execution.
 No compiler or installer has been installed on the maintainer's computer.
+
+On a maintainer's own computer, `./tools/build_installer.ps1 -Local` sets up
+that same checked compiler for the current user in Inno Setup's portable mode
+under `build/installer/inno-6.7.3`, which makes no uninstaller and no registry
+entry, and removes it when the script ends, also after a failure. It needs no
+administrator rights. Without `-Local` the script still refuses non-CI runs.
 The compilation output is unsigned. ISSUE-017 currently blocks the installer
 binary artifact: InnoSetup is not in the redistribution allowlist. CI retains
 only installer audit metadata until PM clearance, never an automatic release or tag.

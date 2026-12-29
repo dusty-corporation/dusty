@@ -61,6 +61,8 @@ class QueueModel(QAbstractTableModel):
                 if job.stage_status and job.status == JobStatus.PROCESSING
                 else M.phase_text(job.status.value, job.progress)
             )
+            if job.finding_language and job.status == JobStatus.TRANSCRIBING:
+                status = M.FINDING_LANGUAGE
             if job.id == self.waiting_choice:
                 status = M.WAITING_CHOICE
             return (
@@ -70,6 +72,9 @@ class QueueModel(QAbstractTableModel):
                 M.PERCENT.format(value=int(job.progress * 100)),
                 M.time_label(job.elapsed_sec),
                 M.OPEN_RESULT if job.outputs else M.EMPTY_CELL,
+                M.language_name(job.detected_language)
+                if job.status == JobStatus.DONE
+                else M.EMPTY_CELL,
             )[column]
         if role == Qt.ItemDataRole.ToolTipRole and job.failure:
             error = M.failure_messages(sys.platform)[job.failure]

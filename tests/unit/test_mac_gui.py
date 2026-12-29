@@ -170,7 +170,12 @@ def test_native_menu_roles_and_standard_shortcuts(window, monkeypatch):
         if not item.isSeparator()
     }
     special = {k for k, role in roles.items() if role != QAction.MenuRole.NoRole}
-    assert special == {M.ABOUT, M.QUIT}  # No text guessing moves other items.
+    # About carries an extension's name when one names the app (none in public Dusty).
+    about = window.about_action.text()
+    assert about == (
+        M.ABOUT_NAMED.format(name=window.extensions.name) if window.extensions.name else M.ABOUT
+    )
+    assert special == {about, M.QUIT}  # No text guessing moves other items.
     assert {M.ADD_FILES, M.ADD_FOLDER, M.HELP_TITLE, M.PRIVACY_TITLE} <= set(roles)
     assert window.help_action.text() == M.HELP_TITLE
     assert window.notices_action.text() == M.THIRD_PARTY_NOTICES
@@ -194,7 +199,7 @@ def test_native_menu_roles_and_standard_shortcuts(window, monkeypatch):
         M.HELP_TITLE,
         M.PRIVACY_TITLE,
         *(command.label for command in window.extensions.commands),
-        M.ABOUT,
+        about,
         M.THIRD_PARTY_NOTICES,
     ]
 

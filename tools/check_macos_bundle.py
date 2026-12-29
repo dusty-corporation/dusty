@@ -6,7 +6,7 @@ checkout paths); the offline GUI has no networking Python modules, Qt network or
 web frameworks, while ssl is present only in the dusty-fetch helper; the
 required resources and executables exist and no model weights are bundled; the
 Info.plist values are honest (minimum OS covers every binary, no usage
-descriptions); the bundled native programs match their verified sources apart
+descriptions); the bundled ready-made programs match their verified sources apart
 from the code signature; every Mach-O carries a hardened runtime signature;
 codesign --verify --deep --strict passes; and the bundled THIRD_PARTY_NOTICES.md
 lists every shipped Mach-O file with its component, every Qt module and plugin,
@@ -32,7 +32,16 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tools.helper_programs import Program, gui_module_findings, load_programs
+from tools.extension_files import bundled_model_findings
+from tools.helper_programs import (
+    OWN_BIN_FOLDERS,
+    Program,
+    ReadyMadePinsError,
+    ReadyMadeProgram,
+    gui_module_findings,
+    load_programs,
+    load_ready_made_programs,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C", "LC_ALL": "C"}
@@ -511,16 +520,16 @@ def native_findings(app: Path, manifest: dict) -> list[str]:
         target = app / record["path"]
         source = Path(record["source"])
         if not target.is_file() or not source.is_file():
-            findings.append(f"Native program or its source is missing: {record['path']}")
+            findings.append(f"Ready-made program or its source is missing: {record['path']}")
             continue
         if hashlib.sha256(source.read_bytes()).hexdigest() != record["source_sha256"]:
             findings.append(f"Native source no longer matches its trust hash: {record['path']}")
         if signature_neutral_digest(target.read_bytes()) != signature_neutral_digest(
             source.read_bytes()
         ):
-            findings.append(f"Bundled native program differs from its source: {record['path']}")
+            findings.append(f"Bundled ready-made program differs from its source: {record['path']}")
     if not manifest.get("natives"):
-        findings.append("Build manifest lists no native programs")
+        findings.append("Build manifest lists no ready-made programs")
     return findings
 
 
@@ -804,6 +813,40 @@ def helper_folder_findings(app: Path, bin_dir: str, programs: tuple[Program, ...
     ]
 
 
+def ready_made_program_findings(
+    app: Path, bin_dir: str, manifest: dict, natives: tuple[ReadyMadeProgram, ...]
+) -> list[str]:
+    """bin holds the app's own folders and each add-on ready-made program's folder only; a
+    ready-made program's folder holds exactly its pinned files, each recorded in the build
+    manifest from a source with its pinned SHA-256 (native_findings checks the bytes)."""
+    findings: list[str] = []
+    root = app / bin_dir
+    if not root.is_dir():
+        return findings
+    known = set(OWN_BIN_FOLDERS) | {native.folder for native in natives}
+    for path in sorted(root.iterdir()):
+        if path.is_dir() and path.name not in known:
+            findings.append(f"Unexpected bin folder: {path.relative_to(app).as_posix()}")
+    recorded = {record["path"]: record for record in manifest.get("natives", [])}
+    for native in natives:
+        try:
+            files = native.files("darwin")
+        except ReadyMadePinsError as error:
+            findings.append(str(error))
+            continue
+        folder = root / native.folder
+        found = {path.name for path in folder.iterdir()} if folder.is_dir() else set()
+        for name in sorted(found - {item.name for item in files}):
+            findings.append(f"Not a pinned file of {native.name}: {native.folder}/{name}")
+        for item in files:
+            relative = f"{bin_dir}/{native.folder}/{item.name}"
+            if item.name not in found:
+                findings.append(f"Missing pinned file of {native.name}: {relative}")
+            elif recorded.get(relative, {}).get("source_sha256") != item.sha256:
+                findings.append(f"Not staged from its pinned source: {relative}")
+    return findings
+
+
 def check(app: Path, audit: Path) -> tuple[list[str], dict]:
     app = app.resolve()
     if not (app / "Contents/Info.plist").is_file():
@@ -833,8 +876,11 @@ def check(app: Path, audit: Path) -> tuple[list[str], dict]:
     findings += model_findings(
         app, json.loads(models_json.read_text(encoding="utf-8")) if models_json.is_file() else None
     )
+    # Extension models the app ships must match their pins (none without extensions).
+    findings += bundled_model_findings(app / RESOURCES, app / RESOURCES / "licenses")
     programs = load_programs()
     findings += helper_folder_findings(app, bin_dir, programs)
+    findings += ready_made_program_findings(app, bin_dir, manifest, load_ready_made_programs())
     # A helper program gated by its add-on at run time does not raise the app's minimum.
     minimum = minimum_os(app, tuple(app / item.mac_dir for item in programs if item.macos_minimum))
     info_path = app / "Contents/Info.plist"

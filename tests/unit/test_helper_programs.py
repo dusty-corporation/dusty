@@ -98,6 +98,8 @@ def test_the_helper_program_check_passes_without_programs(monkeypatch) -> None:
     from tools import check_helper_programs
 
     monkeypatch.setattr(check_helper_programs, "load_programs", lambda: ())
+    # The add-ons' ready-made programs, when present, have their own smoke tests.
+    monkeypatch.setattr(check_helper_programs, "load_ready_made_programs", lambda: ())
     assert check_helper_programs.main(["--mac-app", "Dusty.app"]) == 0
     assert check_helper_programs.main(["--windows-bundle", "dist/Dusty"]) == 0
 
@@ -109,6 +111,7 @@ def test_the_helper_program_check_runs_each_programs_check(tmp_path, monkeypatch
     programs = load_programs(tmp_path)
     calls: list[tuple[str, ...]] = []
     monkeypatch.setattr(check_helper_programs, "load_programs", lambda: programs)
+    monkeypatch.setattr(check_helper_programs, "load_ready_made_programs", lambda: ())
     monkeypatch.setattr(check_helper_programs, "run", lambda *args: calls.append(args) or 0)
     assert check_helper_programs.main(["--mac-app", "Dusty.app"]) == 0
     assert [as_posix(call) for call in calls] == [
@@ -118,6 +121,8 @@ def test_the_helper_program_check_runs_each_programs_check(tmp_path, monkeypatch
     monkeypatch.setattr(check_helper_programs, "run", lambda *args: calls.append(args) or 1)
     assert check_helper_programs.main(["--windows-bundle", "dist"]) == 1
     assert as_posix(calls[0])[:2] == ("tools/check_pe_imports.py", "dist/dusty-notes")
+    # Its own folder holds no Qt, so the pinned platform PEs it has are checked, none required.
+    assert calls[0][-1] == "--present-pins-only"
     assert as_posix(calls[1]) == (
         "-m",
         "tools.check_notes_example",

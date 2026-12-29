@@ -16,6 +16,7 @@ from test_macos_packaging import macho
 from tools import check_licenses
 from tools import check_macos_bundle as check
 from tools import macos_notices as notices
+from tools.extension_files import copy_bundled_models
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = "Contents/Helpers/bin"
@@ -127,6 +128,9 @@ def fake_app(tmp_path: Path) -> tuple[Path, Path]:
     )
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Dusty"}))
     notices.stage_all_texts(app)
+    # As tools/build_macos_app.py does: extension models the app ships, with their license
+    # texts (none in public Dusty).
+    copy_bundled_models(ROOT / "resources", resources, licenses)
     return app, audit
 
 

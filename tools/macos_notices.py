@@ -36,8 +36,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tools.extension_files import extension_catalogs
-from tools.helper_programs import load_programs
+from tools.extension_files import bundled_models, extension_catalogs, shipped_licenses
+from tools.helper_programs import load_programs, load_ready_made_programs
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTICES = "THIRD_PARTY_NOTICES.md"
@@ -303,6 +303,10 @@ def attribute(relative: str, bin_dir: str, analysis: dict) -> list[str]:
     # Extension model catalogs are Dusty's own data, like models.json.
     if relative in {f"Contents/Resources/{name}" for name in extension_catalogs()}:
         return ["dusty"]
+    # An extension model the app ships is its own component, from its pinned entry.
+    for model in bundled_models(ROOT / "resources"):
+        if relative == f"Contents/Resources/{model.path}":
+            return [f"model-{model.model_id}"]
     name = relative.rsplit("/", 1)[-1]
     if name == "libpython3.12.dylib":
         return ["cpython", "cpython-static-libraries"]
@@ -315,6 +319,10 @@ def attribute(relative: str, bin_dir: str, analysis: dict) -> list[str]:
             return ["ffmpeg"]
         if inner == "lifeline/dusty-lifeline":
             return ["dusty"]
+        # An add-on ready-made program's files carry its own notices (tools/helper_programs.py).
+        for native in load_ready_made_programs():
+            if folder == native.folder and inner.count("/") == 1 and native.notices:
+                return sorted(notice.key for notice in native.notices)
         if folder in ("cpu", "metal") and inner.count("/") == 1:
             if name.startswith("libggml") and name.endswith(".dylib"):
                 return ["ggml"]
@@ -501,12 +509,69 @@ def components(
         ),
     ]
     items += addon_components()
+    items += ready_made_notice_components()
+    items += bundled_model_components(licenses)
     return {item.key: item for item in items}
 
 
+def bundled_model_components(licenses: Path) -> list[Component]:
+    """One component per extension model the app ships; none in public Dusty."""
+    items = []
+    for model in bundled_models(ROOT / "resources"):
+        texts = licenses / shipped_licenses(model)
+        items.append(
+            Component(
+                f"model-{model.model_id}",
+                model.notice.title,
+                f"SHA-256 {model.sha256[:16]}",
+                model.notice.license,
+                model.notice.copyright,
+                model.notice.source,
+                sorted(
+                    path.relative_to(licenses).as_posix()
+                    for path in texts.rglob("*")
+                    if path.is_file()
+                ),
+                "data",
+            )
+        )
+    return items
+
+
 def addon_texts() -> list[Path]:
-    """The pinned license text folders of add-on helper programs; none in public Dusty."""
-    return sorted({ROOT / program.licenses for program in load_programs() if program.licenses})
+    """The pinned license text folders of add-on helper and ready-made programs; none in public
+    Dusty."""
+    folders = {ROOT / program.licenses for program in load_programs() if program.licenses}
+    folders |= {ROOT / native.licenses for native in load_ready_made_programs() if native.licenses}
+    return sorted(folders)
+
+
+def ready_made_notice_components() -> list[Component]:
+    """One component per notice of an add-on ready-made program; its version is the pinned
+    source commit its files were built from."""
+    items = []
+    for native in load_ready_made_programs():
+        pins = json.loads((ROOT / native.pins).read_text(encoding="utf-8"))
+        commit = pins.get("platforms", {}).get("darwin", {}).get("source_commit", "")
+        texts = ROOT / native.licenses
+        for notice in native.notices:
+            items.append(
+                Component(
+                    notice.key,
+                    notice.title,
+                    f"source {commit[:12]}" if commit else "pinned build",
+                    notice.license,
+                    notice.copyright,
+                    notice.url,
+                    sorted(
+                        "macos/" + ADDON_TEXTS + path.relative_to(texts).as_posix()
+                        for path in (texts / notice.texts).rglob("*")
+                        if path.is_file()
+                    ),
+                    notice.kind,
+                )
+            )
+    return items
 
 
 def addon_components() -> list[Component]:

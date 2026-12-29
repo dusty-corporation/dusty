@@ -11,10 +11,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from dusty import __version__
-from dusty.core import Segment, Transcript
+from dusty.core import Segment, Transcript, Word
 from dusty.core.types import UnsureLevel
 
 if TYPE_CHECKING:
@@ -266,14 +266,56 @@ def _segment_cues(segment: Segment, prefix: str = "") -> list[tuple[float, float
     return cues
 
 
+def _word_cues(segment: Segment, prefix: str = "") -> list[tuple[float, float, str]]:
+    """The same captions as ``_segment_cues``, timed by their words (ADR 0050).
+
+    A caption starts at the start of the word holding its first letter and ends at
+    the end of the word holding its last. Each time is held inside the segment; a
+    caption never starts before the one before it, and its end is never before its
+    start nor after the next caption's start. The segment keeps letter timing when
+    any word has no start, or when its words do not spell its text.
+    """
+    cues = _segment_cues(segment, prefix)
+    words = segment.words
+    if not cues or not words or any(word.start is None for word in words):
+        return cues
+    if _clean("".join(word.text for word in words)) != _clean(segment.text):
+        return cues
+    owner: list[int] = []  # the word of each non-space character of the text
+    for index, word in enumerate(words):
+        owner.extend([index] * sum(not char.isspace() for char in word.text))
+    skip = sum(not char.isspace() for char in prefix)
+    timed: list[list[float]] = []
+    consumed = 0
+    for _start, _end, chunk in cues:
+        size = sum(not char.isspace() for char in chunk)
+        first = words[owner[max(0, consumed - skip)]]
+        last = words[owner[max(0, consumed + size - 1 - skip)]]
+        consumed += size
+        start = cast(float, first.start)
+        end = last.end if last.end is not None else cast(float, last.start)
+        timed.append([start, end])
+    previous = segment.start
+    for times in timed:
+        times[0] = min(max(times[0], previous, segment.start), segment.end)
+        times[1] = min(max(times[1], segment.start), segment.end)
+        previous = times[0]
+    for index, times in enumerate(timed):
+        if index + 1 < len(timed):
+            times[1] = min(times[1], timed[index + 1][0])
+        times[1] = max(times[1], times[0])
+    return [(start, end, chunk) for (start, end), (_a, _b, chunk) in zip(timed, cues, strict=True)]
+
+
 def _captions(transcript: Transcript, *, vtt: bool, labels: Labels | None) -> bytes:
     separator = "." if vtt else ","
+    timing = _word_cues if transcript.caption_times == "words" else _segment_cues
     lines = ["WEBVTT", ""] if vtt else []
     cue_index = 0
     for segment in transcript.segments:
         name = labels(segment) if labels else None
         prefix = f"{name}: " if name is not None and not vtt else ""
-        cues = _segment_cues(segment, prefix)
+        cues = timing(segment, prefix)
         if name is not None and vtt:
             voice = re.sub(r"[<>&\s]+", " ", name).strip()
             cues = [(start, end, f"<v {voice}>{text}") for start, end, text in cues]
@@ -306,8 +348,10 @@ def render_json(
     *,
     created_utc: datetime | None = None,
     decorations: Sequence["Decoration"] = (),
+    words: bool = False,
 ) -> bytes:
-    """``decorations`` add their fields to each segment and then to the transcript."""
+    """``decorations`` add their fields to each segment and then to the transcript.
+    ``words`` adds each segment's words, an optional field of schema 1 (ADR 0050)."""
     created = created_utc or datetime.now(UTC)
     value = {
         "schema": "dusty.transcript",
@@ -321,7 +365,7 @@ def render_json(
         "source_file_name": source.name,
         "created_utc": created.astimezone(UTC).isoformat().replace("+00:00", "Z"),
         "segments": [
-            _json_segment(transcript, part, decorations)
+            _json_segment(transcript, part, decorations, words=words)
             for part in transcript.segments
             if _clean(part.text)
         ],
@@ -332,7 +376,11 @@ def render_json(
 
 
 def _json_segment(
-    transcript: Transcript, part: Segment, decorations: Sequence["Decoration"]
+    transcript: Transcript,
+    part: Segment,
+    decorations: Sequence["Decoration"],
+    *,
+    words: bool = False,
 ) -> dict[str, object]:
     value: dict[str, object] = {
         "index": part.index,
@@ -340,8 +388,23 @@ def _json_segment(
         "end": part.end,
         "text": _clean(part.text),
     }
+    if words:
+        value["words"] = [_json_word(word, transcript.confidence_measured) for word in part.words]
     for decoration in decorations:
         value |= decoration.json_segment(transcript, part)
+    return value
+
+
+def _json_word(word: Word, confidence: bool) -> dict[str, object]:
+    """Text without the engine's leading space; times to the millisecond, or null
+    where the engine gave none; confidence only where it was measured."""
+    value: dict[str, object] = {
+        "text": word.text.strip(),
+        "start": None if word.start is None else round(word.start, 3),
+        "end": None if word.end is None else round(word.end, 3),
+    }
+    if confidence:
+        value["confidence"] = round(word.confidence, 3)
     return value
 
 

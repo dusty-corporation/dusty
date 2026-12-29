@@ -12,8 +12,14 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import mingw_runtime  # noqa: E402
-from tools.stage_microsoft_runtime import crt_importers, runtime_pins, valid_source  # noqa: E402
+from tools import mingw_runtime, static_runtimes  # noqa: E402
+from tools.helper_programs import approved_vendor_pe, load_programs  # noqa: E402
+from tools.stage_microsoft_runtime import (  # noqa: E402
+    crt_importers,
+    pinned_name,
+    runtime_pins,
+    valid_source,
+)
 
 MSVC_LICENSE = "LicenseRef-Microsoft-Visual-Cpp-Runtime"
 ALLOWED = {
@@ -31,6 +37,10 @@ ALLOWED = {
     "0BSD",
     "CC0-1.0",
 }
+# Licenses approved for data only, such as a model file, never for program code: each asks
+# for credit and is not meant for software. The component must be data and keep its
+# license texts in the build (approved by the Owner on 2026-11-20; ADR 0040).
+DATA_ONLY = {"CC-BY-4.0"}
 ALIASES = {
     "MIT License": "MIT",
     "Apache Software License": "Apache-2.0",
@@ -84,6 +94,16 @@ def allowed_license(
                 continue
             return True
     return False
+
+
+def data_license_kept(expression: str, is_data: bool, texts: list[str], licenses: Path) -> bool:
+    """A data-only license, on data, with every license text it lists in ``licenses``."""
+    return (
+        expression in DATA_ONLY
+        and is_data
+        and bool(texts)
+        and all((licenses / text).is_file() for text in texts)
+    )
 
 
 def runtime_packages(lock: dict[str, object]) -> dict[str, str]:
@@ -151,6 +171,8 @@ def check_bundle(bundle: Path, inventory_path: Path) -> list[str]:
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
     findings = []
     components = inventory["components"]
+    programs = load_programs()
+    runtimes = static_runtimes.declared(programs)
     recorded = {item["path"]: item for item in inventory["files"]}
     actual = {
         path.relative_to(bundle).as_posix(): path for path in bundle.rglob("*") if path.is_file()
@@ -170,7 +192,9 @@ def check_bundle(bundle: Path, inventory_path: Path) -> list[str]:
     for key, entry in sorted(components.items()):
         expression = entry["license"]
         # SPEC explicitly permits FFmpeg as a separate executable and fixture data.
-        approved = allowed_license(entry["name"], expression)
+        approved = allowed_license(entry["name"], expression) or data_license_kept(
+            expression, entry.get("kind") == "data", entry.get("texts", []), bundle / "licenses"
+        )
         if key == "dusty" and expression != "Apache-2.0":
             approved = False
         if key == "microsoft-visual-cpp-runtime" and expression == MSVC_LICENSE:
@@ -183,10 +207,14 @@ def check_bundle(bundle: Path, inventory_path: Path) -> list[str]:
             approved = entry.get("kind") == "data" and check_trust_data(bundle, inventory)
         if key == mingw_runtime.COMPONENT or entry["name"] == mingw_runtime.COMPONENT:
             approved = key == mingw_runtime.COMPONENT and mingw_runtime.approved(bundle, inventory)
+        # A runtime library exception, only for the exact files a program names.
+        if key in runtimes or expression in static_runtimes.LICENSES:
+            approved = static_runtimes.approved(bundle, inventory, key, programs)
         if entry.get("linkage") == "static" and "LGPL" in expression:
             approved = False
         if not approved:
             findings.append(f"{key}: unapproved or unknown bundled license: {expression}")
+    findings.extend(static_runtimes.missing(bundle, inventory, programs))
     texts = json.loads(
         (Path(__file__).resolve().parents[1] / "packaging/licenses/sources.json").read_text(
             encoding="utf-8"
@@ -232,6 +260,7 @@ def check_microsoft(bundle: Path, inventory: dict, actual: dict[str, Path]) -> l
     expected = set()
     pins = runtime_pins()
     importers = crt_importers(bundle)
+    programs = load_programs()
     for relative, path in actual.items():
         is_crt = any(
             fnmatch.fnmatchcase(path.name.lower(), pattern)
@@ -248,7 +277,9 @@ def check_microsoft(bundle: Path, inventory: dict, actual: dict[str, Path]) -> l
                             company = table.entries.get(b"CompanyName", b"").lower()
                             microsoft |= b"microsoft" in company
         if microsoft and not is_crt:
-            findings.append(f"Unapproved Microsoft PE: {relative}")
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            if not approved_vendor_pe(Path(relative).as_posix(), digest, programs):
+                findings.append(f"Unapproved Microsoft PE: {relative}")
         if not is_crt:
             continue
         if not microsoft:
@@ -259,15 +290,16 @@ def check_microsoft(bundle: Path, inventory: dict, actual: dict[str, Path]) -> l
             findings.append(f"Missing VC/redist provenance: {relative}")
             continue
         source, redist = Path(record["source"]).resolve(), Path(record["redist"]).resolve()
+        # A CRT copy with a hash in its name (msvcp140-<hash>.dll) holds the pinned file.
         valid = (
             valid_source(source, redist)
-            and source.name.lower() == path.name.lower()
+            and source.name.lower() == pinned_name(path.name)
             and record["basis"] == "VS2022-Community-section-4/Visual-C++-Runtime-Files"
         )
         key = Path(relative).parts[0] + "/" + path.name.lower()
         if not importers.get(key) or record.get("imported_by") != importers.get(key):
             findings.append(f"CRT lacks verified importing PEs: {relative}")
-        pin = pins["files"].get(path.name.lower(), {})
+        pin = pins["files"].get(pinned_name(path.name), {})
         if record.get("sha256") != pin.get("sha256") or record.get("version") != pin.get("version"):
             findings.append(f"CRT differs from the maintainer's pinned hash/version: {relative}")
         with source.open("rb") as stream:
@@ -363,7 +395,9 @@ def check_macos_bundle(app: Path, inventory_path: Path) -> list[str]:
                 for item in inventory["libpython_static_libraries"]
             )
         else:
-            approved = allowed_license(name, expression)
+            approved = allowed_license(name, expression) or data_license_kept(
+                expression, linkage == "data", entry.get("texts", []), resources / "licenses"
+            )
         if not approved:
             findings.append(f"{name}: unapproved or unknown bundled license: {expression}")
         for text in entry.get("texts", []):

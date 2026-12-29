@@ -39,13 +39,21 @@ class ModelRegistry:
                 if file_name not in names:
                     raise ValueError("Unknown catalog file")
                 self._verified.pop(self.directory / file_name, None)
+                for item in self.manifest.extra.values():
+                    if item.file_name == file_name and item.folder is not None:
+                        self._verified.pop(item.folder / file_name, None)
 
-    def _verify(self, file_name: str, expected_size: int, expected_hash: str) -> Path:
+    def _verify(
+        self, file_name: str, expected_size: int, expected_hash: str, folder: Path | None = None
+    ) -> Path:
         with self._lock:
-            return self._verify_locked(file_name, expected_size, expected_hash)
+            return self._verify_locked(
+                (self.directory if folder is None else folder) / file_name,
+                expected_size,
+                expected_hash,
+            )
 
-    def _verify_locked(self, file_name: str, expected_size: int, expected_hash: str) -> Path:
-        path = self.directory / file_name
+    def _verify_locked(self, path: Path, expected_size: int, expected_hash: str) -> Path:
         try:
             stat = path.stat()
         except FileNotFoundError as exc:
@@ -68,11 +76,11 @@ class ModelRegistry:
         return self._verify(model.file_name, model.size_bytes, model.sha256)
 
     def extra_path(self, model_id: str) -> Path:
-        """An extension model, verified like the others."""
+        """An extension model, verified like the others; a bundled one where it ships."""
         item = self.manifest.extra.get(model_id)
         if item is None:
             raise ModelMissing("No such extension model in the catalog")
-        return self._verify(item.file_name, item.size_bytes, item.sha256)
+        return self._verify(item.file_name, item.size_bytes, item.sha256, item.folder)
 
     def vad_path(self) -> Path:
         return self._verify(

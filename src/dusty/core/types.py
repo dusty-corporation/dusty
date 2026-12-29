@@ -13,6 +13,7 @@ Task = Literal["transcribe", "translate"]
 OutputFormat = Literal["txt", "srt", "vtt", "json", "docx"]
 CollisionPolicy = Literal["ask", "skip", "overwrite", "keep_both"]
 UnsureLevel = Literal["very", "somewhat"]
+CaptionTimes = Literal["letters", "words"]
 
 # Time markers in TXT and DOCX: the interval in minutes the user may choose.
 MARKER_MINUTES_MIN = 0.5
@@ -97,6 +98,13 @@ class Transcript:
     backend: EngineBackend
     duration_sec: float
     annotations: Annotations = ()
+    # How SRT and VTT time a segment's captions (ADR 0050): "letters" spreads the
+    # segment's time over them by letter count; "words" takes each caption's first
+    # and last word times. An engine sets "words" only where they were measured closer.
+    caption_times: CaptionTimes = "letters"
+    # False when the engine gives every word the same fixed confidence, which is
+    # then never written as if it were measured.
+    confidence_measured: bool = True
 
 
 def annotation(item: Segment | Transcript, key: str, default: Any = None) -> Any:
@@ -131,6 +139,12 @@ class Job:
     # The status text of the extension stage running, and of one that failed.
     stage_status: str | None = field(default=None, repr=False, compare=False)
     stage_failed: str | None = field(default=None, repr=False, compare=False)
+    # The language the transcript was made in, shown beside the file; in memory only.
+    detected_language: str | None = field(default=None, repr=False, compare=False)
+    # True while the language probe works, before transcription (ADR 0049).
+    finding_language: bool = field(default=False, repr=False, compare=False)
+    # A language the person chose for this file alone, to transcribe it again in.
+    language: str | None = None
 
 
 def default_batch_threads() -> int:
@@ -164,6 +178,8 @@ class BatchOptions:
     unsure_level: UnsureLevel = "very"
     # Keys of the extension options that are on.
     extension_options: frozenset[str] = frozenset()
+    # Each segment's words, with their times, in JSON (ADR 0050).
+    json_words: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.model_id, str) or not self.model_id.strip():
@@ -199,6 +215,7 @@ class BatchOptions:
                 self.keep_structure,
                 self.time_markers,
                 self.mark_unsure,
+                self.json_words,
             )
         ):
             raise ValueError("Invalid boolean preference")

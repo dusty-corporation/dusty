@@ -7,11 +7,14 @@ import time
 from dataclasses import asdict, fields
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from dusty.core import BatchOptions, FailureCode, Job, JobStatus
 from dusty.core.types import MARKER_MINUTES_DEFAULT
+
+if TYPE_CHECKING:
+    from dusty.extensions import Extensions
 
 _RETRY_SECONDS = 0.5
 _RETRY_INTERVAL = 0.025
@@ -111,19 +114,53 @@ def _options_dict(options: BatchOptions) -> dict[str, object]:
     extension_options = sorted(values.pop("extension_options"))
     if extension_options:
         values["extension_options"] = extension_options
+    # Likewise saved only while on (ADR 0050).
+    if values.pop("json_words"):
+        values["json_words"] = True
     return {key: str(value) if isinstance(value, Path) else value for key, value in values.items()}
 
 
+def _with_required(found: "Extensions", kept: set[str]) -> set[str]:
+    """``kept`` without the options whose required option is not kept."""
+    while gone := {
+        key
+        for key in kept
+        if (option := found.option(key)) is not None
+        and option.requires is not None
+        and option.requires not in kept
+    }:
+        kept = kept - gone
+    return kept
+
+
 def _extension_options(raw: object) -> frozenset[str]:
-    """Options installed and supported on this computer now; others are dropped."""
+    """Options installed and supported on this computer now, whose required
+    option is kept and that no kept option excludes, with the choices of those
+    options that no kept option excludes, as ``key=value``; others are dropped."""
     from dusty import extensions
 
     if not isinstance(raw, list) or not all(isinstance(key, str) for key in raw):
         raise ValueError("Invalid extension options")
     found = extensions.active()
-    return frozenset(
-        key for key in raw if (option := found.option(key)) is not None and option.supported()
-    )
+    kept = {key for key in raw if (option := found.option(key)) is not None and option.supported()}
+    kept = _with_required(found, kept)
+    # What a kept option excludes goes, then the options that required it.
+    excluded = found.excluded(kept)
+    kept = _with_required(found, kept - excluded)
+    choices = {
+        entry
+        for entry in raw
+        if (option := found.choice_of(entry)) is not None
+        and option.key in kept
+        and entry.partition("=")[0] not in excluded
+    }
+    return frozenset(kept | choices)
+
+
+def _language(value: object) -> str | None:
+    from dusty.core.languages import LANGUAGE_CODES
+
+    return value if isinstance(value, str) and value in LANGUAGE_CODES else None
 
 
 def save_batch(path: Path, options: BatchOptions, jobs: list[Job]) -> None:
@@ -145,6 +182,9 @@ def save_batch(path: Path, options: BatchOptions, jobs: list[Job]) -> None:
                     "gpu_fallback": job.gpu_fallback,
                     "duration_sec": job.duration_sec,
                     "elapsed_sec": job.elapsed_sec,
+                    # Only a file transcribed again in a chosen language has one, so a queue
+                    # without such a file is saved exactly as before (ADR 0049).
+                    **({"language": job.language} if job.language else {}),
                 }
                 for job in jobs
             ],
@@ -179,6 +219,8 @@ def load_batch(path: Path) -> tuple[BatchOptions, list[Job]] | None:
             mark_unsure=raw.get("mark_unsure", False),
             unsure_level=raw.get("unsure_level", "very"),
             extension_options=_extension_options(raw.get("extension_options", [])),
+            # Saved only while on, as the extension options are.
+            json_words=raw.get("json_words", False),
         )
         jobs = []
         for item in data["jobs"]:
@@ -197,6 +239,9 @@ def load_batch(path: Path) -> tuple[BatchOptions, list[Job]] | None:
                 gpu_fallback=bool(item["gpu_fallback"]),
                 duration_sec=float(item.get("duration_sec", 0.0)),
                 elapsed_sec=float(item.get("elapsed_sec", 0.0)),
+                # Queues saved before the language probe have none; an unknown code
+                # is dropped, so the file runs in the batch's language.
+                language=_language(item.get("language")),
             )
             if job.status not in {JobStatus.DONE, JobStatus.SKIPPED} or (
                 job.status == JobStatus.DONE

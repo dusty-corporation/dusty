@@ -11,7 +11,7 @@ inside-out with the hardened runtime and verifies with codesign --deep --strict.
 --native-root holds the native builds. When native-v3 is present (whisper-cpu,
 whisper-metal and ffmpeg, each a package folder plus SHA256SUMS.txt, built by
 native/macos/build_whisper.sh and build_ffmpeg.sh with an explicit deployment
-target and no embedded build paths) every native program comes from it.
+target and no embedded build paths) every ready-made program comes from it.
 Otherwise the older pair is used: runtime-v1 (ffmpeg, ffprobe and
 native-runtime-v1.json) and native-v2/whisper-{cpu,metal}. Nothing is
 downloaded. Models are never bundled; they live in the user data folder.
@@ -69,8 +69,18 @@ from tools.check_macos_bundle import (
     parse_macho,
     version_text,
 )
-from tools.extension_files import extension_catalogs, extension_model_files
-from tools.helper_programs import ADDON_MODULES, load_programs
+from tools.extension_files import (
+    bundled_model_findings,
+    copy_bundled_models,
+    extension_catalogs,
+    extension_model_files,
+)
+from tools.helper_programs import (
+    ADDON_MODULES,
+    ReadyMadePinsError,
+    load_programs,
+    load_ready_made_programs,
+)
 from tools.macos_notices import NoticesError, write_notices
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -274,6 +284,32 @@ def whisper_license(native_root: Path) -> Native:
     )
 
 
+def ready_made_natives(sources: dict[str, Path]) -> list[Native]:
+    """The pinned files of the add-on ready-made programs, under bin/<folder>; none in public
+    Dusty (tools/helper_programs.py). Every pinned file must be in its source folder with
+    its pinned size; verify_source checks its SHA-256 before anything is built."""
+    programs = load_ready_made_programs()
+    unknown = sorted(set(sources) - {program.name for program in programs})
+    if unknown:
+        raise BuildError(f"No ready-made program is named {', '.join(unknown)}")
+    natives = []
+    for program in programs:
+        if program.name not in sources:
+            raise BuildError(f"Ready-made program {program.name} needs --program-files")
+        try:
+            files = program.files("darwin")
+        except ReadyMadePinsError as error:
+            raise BuildError(str(error)) from error
+        for item in files:
+            source = sources[program.name] / item.name
+            if not source.is_file() or source.stat().st_size != item.size_bytes:
+                raise BuildError(f"{program.name}: {item.name} is missing or not its pinned size")
+            natives.append(
+                Native(f"{program.folder}/{item.name}", source, item.sha256, program.pins)
+            )
+    return natives
+
+
 def verify_source(native: Native) -> None:
     if sha256(native.source) != native.sha256:
         raise BuildError(f"{native.destination} source does not match {native.trust}")
@@ -464,6 +500,10 @@ def stage_resources(app: Path, native_root: Path, version: str, bin_dir: str) ->
     shutil.copytree(ROOT / "resources/icons", resources / "icons")
     licenses = resources / "licenses"
     licenses.mkdir()
+    # Extension models the app ships, each checked by its pinned size and SHA-256.
+    copy_bundled_models(ROOT / "resources", resources, licenses)
+    if findings := bundled_model_findings(resources, licenses):
+        raise BuildError("; ".join(findings))
     for destination, source in LICENSES.items():
         shutil.copyfile(ROOT / source, licenses / destination)
     shutil.copyfile(
@@ -634,8 +674,10 @@ def build(
     entitlements: Path | None = None,
     bundle_id: str = BUNDLE_ID,
     display_name: str = DISPLAY_NAME,
+    native_sources: dict[str, Path] | None = None,
 ) -> dict:
-    """The bundle id and name default to Dusty's; another build may pass its own."""
+    """The bundle id and name default to Dusty's; another build may pass its own.
+    native_sources: each add-on ready-made program's folder of pinned files, by name."""
     if sys.platform != "darwin" or os.uname().machine != "arm64":
         raise BuildError("Building Dusty.app needs macOS on Apple Silicon")
     started = time.monotonic()
@@ -645,6 +687,9 @@ def build(
     natives = ffmpeg_natives(native_root)
     for backend in BACKENDS:
         natives += whisper_natives(native_root, backend)
+    # Add-on ready-made programs, pinned files placed like the app's own (none in public Dusty).
+    ready_made_programs = load_ready_made_programs()
+    natives += ready_made_natives(native_sources or {})
     for native in natives:  # Fail before the long PyInstaller run.
         verify_source(native)
     output.mkdir()
@@ -705,6 +750,12 @@ def build(
         "bytes": bundle_bytes(app),
         "seconds": round(time.monotonic() - started, 1),
     }
+    if ready_made_programs:
+        # Only when there are ready-made programs, so public Dusty's manifest is unchanged.
+        manifest["ready_made_programs"] = {
+            program.name: {"folder": program.folder, "pins": program.pins}
+            for program in ready_made_programs
+        }
     (audit / "build-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
 
@@ -729,7 +780,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--entitlements", type=Path, help="Entitlements plist (default: none)")
     parser.add_argument("--bundle-id", default=BUNDLE_ID, help="app identity (default: Dusty's)")
     parser.add_argument("--display-name", default=DISPLAY_NAME, help="app name shown by macOS")
+    parser.add_argument(
+        "--program-files",
+        action="append",
+        default=[],
+        metavar="NAME=FOLDER",
+        help="an add-on ready-made program's folder of pinned files (none in public Dusty)",
+    )
     args = parser.parse_args(argv)
+    native_sources = {}
+    for given in args.program_files:
+        name, _, folder = given.partition("=")
+        if not name or not folder or name in native_sources:
+            parser.error(f"--program-files needs NAME=FOLDER once per program: {given}")
+        native_sources[name] = Path(folder).resolve()
     try:
         manifest = build(
             args.output,
@@ -739,6 +803,7 @@ def main(argv: list[str] | None = None) -> int:
             entitlements=args.entitlements,
             bundle_id=args.bundle_id,
             display_name=args.display_name,
+            native_sources=native_sources,
         )
     except BuildError as error:
         print(f"Build failed: {error}", file=sys.stderr)

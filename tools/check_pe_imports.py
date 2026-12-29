@@ -25,7 +25,12 @@ def imports(path: Path) -> dict[str, list[str]]:
     return {name: sorted(set(functions)) for name, functions in result.items()}
 
 
-def check(folder: Path, pins: dict) -> tuple[list[str], list[dict]]:
+def check(folder: Path, pins: dict, require_all: bool = True) -> tuple[list[str], list[dict]]:
+    """Every PE's network imports; the pinned platform PEs exactly as pinned.
+
+    With ``require_all`` false, for one program's own folder rather than the
+    whole bundle, a pinned PE that is there is still checked, but none must be.
+    """
     findings, checked = [], []
     seen = set()
     for path in sorted(folder.rglob("*")):
@@ -53,7 +58,7 @@ def check(folder: Path, pins: dict) -> tuple[list[str], list[dict]]:
             findings.append(
                 f"Prohibited native network import: {relative}: {','.join(sorted(prohibited))}"
             )
-    if seen != pins.keys():
+    if require_all and seen != pins.keys():
         findings.append("Required pinned platform PE is missing")
     return findings, checked
 
@@ -65,8 +70,14 @@ def main() -> int:
     parser.add_argument(
         "--output", type=Path, default=Path("build/packaging/audit/offline-pe.json")
     )
+    parser.add_argument(
+        "--present-pins-only",
+        action="store_true",
+        help="one program's own folder: check the pinned PEs it holds, require none",
+    )
     args = parser.parse_args()
-    findings, checked = check(args.folder, json.loads(PINS.read_text(encoding="utf-8")))
+    pins = json.loads(PINS.read_text(encoding="utf-8"))
+    findings, checked = check(args.folder, pins, require_all=not args.present_pins_only)
     if args.native:
         native_findings, native_checked = check(args.native, {})
         findings.extend(native_findings)

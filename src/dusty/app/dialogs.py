@@ -70,12 +70,19 @@ class AboutDialog(TextDialog):
         notices: Callable[[], None],
         parent=None,
         extra: tuple[str, ...] = (),
+        name: str = "",
     ):
-        """``extra`` lines, from extensions, follow the version; none in public Dusty."""
+        """``extra`` lines, from extensions, follow the version; none in public Dusty.
+
+        ``name``, an extension's name for the app, titles the window and the
+        version line; empty keeps Dusty's own wording.
+        """
         super().__init__(
-            M.ABOUT,
+            M.ABOUT_NAMED.format(name=name) if name else M.ABOUT,
             (
-                M.ABOUT_VERSION.format(version=version),
+                M.ABOUT_VERSION_NAMED.format(name=name, version=version)
+                if name
+                else M.ABOUT_VERSION.format(version=version),
                 *extra,
                 M.ABOUT_DESCRIPTION,
                 M.ABOUT_LICENSE,

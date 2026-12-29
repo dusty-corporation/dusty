@@ -18,6 +18,8 @@ FILE_FILTER = (
 )
 PRIVACY_TITLE = "Privacy and accuracy"
 ABOUT_VERSION = "Dusty {version}"
+# With an extension's name (docs/dev/extensions.md); Dusty's own uses the two above.
+ABOUT_VERSION_NAMED = "{name} {version}"
 ABOUT_DESCRIPTION = "Transcribe recordings privately on this computer."
 ABOUT_LICENSE = "License: Apache-2.0"
 REPOSITORY_ADDRESS = "https://github.com/dusty-corporation/dusty"
@@ -173,6 +175,11 @@ THREADS = "Processor threads"
 THREADS_HELP = "More threads use more processor capacity. The default suits most computers."
 VAD = "Skip long silences"
 VAD_HELP = "Faster on recordings with long pauses. May miss quiet or distant speech."
+JSON_WORDS = "Words with times in JSON"
+JSON_WORDS_HELP = (
+    "Adds the spoken words, each with its start and end time, to JSON files. They become "
+    "about ten times larger. Choose JSON on the main screen to use this."
+)
 TEXT_EXTRAS = "In Text and Word files"
 TIME_MARKERS = "Add a time marker every"
 TIME_MARKERS_NAME = "Add time markers"
@@ -322,6 +329,7 @@ SELF_TEST = "Run self-test"
 SELF_TEST_OK = "Dusty's self-test passed."
 SELF_TEST_ERROR = "Dusty's self-test did not pass. Check your installed choices and try again."
 ABOUT = "About Dusty"
+ABOUT_NAMED = "About {name}"
 EMPTY_CELL = ""
 UNKNOWN_TIME = "--"
 TIME = "{minutes}:{seconds:02}"
@@ -337,7 +345,12 @@ def ready_again(count: int) -> str:
     return (READY_AGAIN if count == 1 else READY_AGAIN_PLURAL).format(count=count)
 
 
-HEADERS = ("Recording", "Duration", "Status", "Progress", "Elapsed", "Result")
+HEADERS = ("Recording", "Duration", "Status", "Progress", "Elapsed", "Result", "Language")
+# While the language is found from the first speech, before the transcript (ADR 0049).
+FINDING_LANGUAGE = "Finding the language"
+RUN_AGAIN = "Run again in another language..."
+RUN_AGAIN_TITLE = "Run again"
+RUN_AGAIN_LABEL = "Language for this recording:"
 # macOS VoiceOver names for controls whose visible text does not name them.
 QUEUE_NAME = "Recordings"
 OVERALL_PROGRESS = "Overall progress"
@@ -567,6 +580,13 @@ def summary_counts(jobs_counts: dict[str, int]) -> str:
     return ", ".join(
         SUMMARY_ITEMS[key].format(count=value) for key, value in jobs_counts.items() if value
     )
+
+
+def language_name(code: str | None) -> str:
+    """The language's name as the Language menu shows it; the code if Dusty has no name."""
+    if not code:
+        return EMPTY_CELL
+    return dict(LANGUAGES).get(code, code)
 
 
 def phase_text(status: str, progress: float) -> str:

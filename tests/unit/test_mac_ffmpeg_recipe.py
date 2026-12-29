@@ -46,6 +46,11 @@ def test_wrong_real_commit_is_refused_before_output_creation(tmp_path):
 
 @DARWIN_ONLY
 def test_inherited_parent_source_identity_is_rejected(tmp_path):
+    # The parent repository the source would inherit, free of the user's git settings.
+    isolated = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    isolated.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_COUNT="0")
+    made = subprocess.run(["git", "init", "-q", str(tmp_path)], capture_output=True, env=isolated)
+    assert made.returncode == 0
     nested = tmp_path / "source"
     nested.mkdir()
     result = subprocess.run(

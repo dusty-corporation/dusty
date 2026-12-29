@@ -72,16 +72,12 @@ function Assert-WerExclusions([bool]$Present) {
 }
 
 function Invoke-Checked([string]$Executable, [string[]]$Arguments, [int]$ExpectedExit = 0, [int]$TimeoutMs = 600000, [bool]$UninstallTree = $false) {
-    $psi = [Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $Executable
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    foreach ($arg in $Arguments) { [void]$psi.ArgumentList.Add($arg) }
-    $p = [Diagnostics.Process]::new()
-    $p.StartInfo = $psi
-    [void]$p.Start()
     if ($UninstallTree) {
-        $tracker = New-UninstallTracker $p
+        # The tracker starts the uninstaller itself (suspended, in its job, then resumed),
+        # with no shell and no window, as the plain start below does.
+        # A worker must be seen whenever the uninstall is expected to succeed.
+        $tracker = New-UninstallTracker $Executable $Arguments -NoWindow -WorkerExpected:($ExpectedExit -eq 0)
+        $p = $tracker.Root
         $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
         try {
             while (Update-UninstallTracker $tracker) {
@@ -90,7 +86,17 @@ function Invoke-Checked([string]$Executable, [string[]]$Arguments, [int]$Expecte
             }
             Assert-UninstallTrackerExit $tracker $ExpectedExit
         } finally { Close-UninstallTracker $tracker }
-    } elseif (-not $p.WaitForExit($TimeoutMs)) { $p.Kill($true); throw 'Installer acceptance process timed out' }
+    } else {
+        $psi = [Diagnostics.ProcessStartInfo]::new()
+        $psi.FileName = $Executable
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        foreach ($arg in $Arguments) { [void]$psi.ArgumentList.Add($arg) }
+        $p = [Diagnostics.Process]::new()
+        $p.StartInfo = $psi
+        [void]$p.Start()
+        if (-not $p.WaitForExit($TimeoutMs)) { $p.Kill($true); throw 'Installer acceptance process timed out' }
+    }
     if ($p.ExitCode -ne $ExpectedExit) { throw "Installer acceptance exit_code=$($p.ExitCode) expected=$ExpectedExit" }
 }
 function Install-App {

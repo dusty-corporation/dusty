@@ -18,7 +18,7 @@ OutputDir=review
 OutputBaseFilename=Dusty-page-review
 #else
 OutputDir=output
-OutputBaseFilename=Dusty-@@VERSION@@-draft-unsigned
+OutputBaseFilename=@@INSTALLER_FILE_PREFIX@@-@@VERSION@@-draft-unsigned
 #endif
 Compression=lzma2
 SolidCompression=yes
@@ -64,9 +64,9 @@ Source: "@@JEDI_SOURCE@@"; DestDir: "{app}\licenses"; DestName: "installer-jedi-
 
 [Icons]
 #ifndef ReviewOnly
-Name: "{userprograms}\Dusty"; Filename: "{app}\dusty\dusty.exe"
-Name: "{userdesktop}\Dusty"; Filename: "{app}\dusty\dusty.exe"; Tasks: desktopicon
-
+Name: "{userprograms}\@@INSTALLER_APP_NAME@@"; Filename: "{app}\dusty\dusty.exe"
+Name: "{userdesktop}\@@INSTALLER_APP_NAME@@"; Filename: "{app}\dusty\dusty.exe"; Tasks: desktopicon
+@@INSTALLER_OLD_SHORTCUTS@@
 #endif
 
 [CustomMessages]

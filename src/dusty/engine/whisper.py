@@ -99,6 +99,8 @@ class EngineRun:
     timings_ms: dict[str, float]
     text_context: int | None
     device_name: str | None
+    # Bytes of the engine's file that were not UTF-8 and were dropped (ISSUE-067).
+    bad_bytes: int = 0
 
 
 # Scripts written without spaces between words: each token counts as one word,
@@ -179,6 +181,79 @@ def _token_times(token: dict) -> tuple[float | None, float | None]:
     return begin / 1000, finish / 1000
 
 
+def _drop_bad_bytes(text: str) -> tuple[str, int]:
+    """Text decoded with surrogateescape, without the bytes that were not UTF-8."""
+    bad = sum(0xDC80 <= ord(char) <= 0xDCFF for char in text)
+    if not bad:
+        return text, 0
+    return "".join(char for char in text if not 0xDC80 <= ord(char) <= 0xDCFF), bad
+
+
+def _segments(data: dict, *, lenient: bool) -> tuple[Segment, ...]:
+    segments = []
+    for index, part in enumerate(data["transcription"]):
+        text, tokens = part["text"], part.get("tokens")
+        damaged = False
+        if lenient:
+            text = _drop_bad_bytes(text)[0]
+            damaged = isinstance(tokens, list) and any(
+                isinstance(token, dict)
+                and isinstance(token.get("text"), str)
+                and _drop_bad_bytes(token["text"])[1]
+                for token in tokens
+            )
+        segments.append(
+            Segment(
+                index=index,
+                start=part["offsets"]["from"] / 1000,
+                end=part["offsets"]["to"] / 1000,
+                text=text,
+                words=() if damaged else _words(tokens, text),
+            )
+        )
+    return tuple(segments)
+
+
+def _read_lenient(raw: bytes) -> tuple[dict, tuple[Segment, ...], int]:
+    """A file that is not UTF-8: its bad bytes counted and dropped, the rest kept."""
+    document = raw.decode("utf-8", errors="surrogateescape")
+    data = json.loads(document)
+    return data, _segments(data, lenient=True), _drop_bad_bytes(document)[1]
+
+
+def read_whisper_json(
+    output: Path,
+    *,
+    model_id: str,
+    task: Literal["transcribe", "translate"],
+    backend: EngineBackend,
+    duration_sec: float,
+) -> tuple[Transcript, int]:
+    """The transcript, and how many bytes of the engine's file were not UTF-8.
+
+    A file that is UTF-8 is read strictly, as it always was. The engine can end a
+    segment inside a character it writes as several byte tokens, so a few bytes of
+    its file may not be UTF-8 (ISSUE-067). Only then are those bytes dropped: they
+    hold no whole character, and the rest of the transcript is kept. A segment whose
+    token text lost bytes keeps its plain text only, without word times or
+    confidence. Engine metadata paths are ignored.
+    """
+    try:
+        data = json.loads(output.read_text(encoding="utf-8"))
+        segments, bad_bytes = _segments(data, lenient=False), 0
+    except UnicodeDecodeError:
+        data, segments, bad_bytes = _read_lenient(output.read_bytes())
+    transcript = Transcript(
+        segments=segments,
+        language=data["result"]["language"],
+        task=task,
+        model_id=model_id,
+        backend=backend,
+        duration_sec=duration_sec,
+    )
+    return transcript, bad_bytes
+
+
 def parse_whisper_json(
     output: Path,
     *,
@@ -187,29 +262,52 @@ def parse_whisper_json(
     backend: EngineBackend,
     duration_sec: float,
 ) -> Transcript:
-    """Read the segment text and word confidence needed for output.
+    """Read the segment text and word confidence needed for output (see read_whisper_json)."""
+    return read_whisper_json(
+        output, model_id=model_id, task=task, backend=backend, duration_sec=duration_sec
+    )[0]
 
-    Engine metadata paths are ignored.
+
+def check_engine_run(
+    result: "ProcessResult",
+    state: ProgressState,
+    backend: EngineBackend,
+    cancel: Cancellation | None,
+) -> None:
+    """Raise EngineError when a whisper-cli process did not run as asked.
+
+    Shared by the transcription and the language probe (ADR 0049): a cancel, a failed
+    exit, a GPU the engine cannot use, a failed Metal command even at exit code zero,
+    or a backend other than the one asked for.
     """
-    data = json.loads(output.read_text(encoding="utf-8"))
-    segments = tuple(
-        Segment(
-            index=index,
-            start=part["offsets"]["from"] / 1000,
-            end=part["offsets"]["to"] / 1000,
-            text=part["text"],
-            words=_words(part.get("tokens"), part["text"]),
-        )
-        for index, part in enumerate(data["transcription"])
-    )
-    return Transcript(
-        segments=segments,
-        language=data["result"]["language"],
-        task=task,
-        model_id=model_id,
-        backend=backend,
-        duration_sec=duration_sec,
-    )
+    # A Metal run whose stderr showed a GPU the engine cannot use, or a failed
+    # Metal command, fails on the GPU whether it was stopped or exited itself.
+    # A user cancel still wins. Other backends never consult the cancel here.
+    if backend == "metal" and not (cancel is not None and cancel.is_set()):
+        if state.metal_unsupported:
+            raise EngineError(
+                "GPU cannot run the Metal engine",
+                gpu_error=True,
+                unsupported_gpu=True,
+                device_name=state.device_name,
+            )
+        if state.gpu_error:
+            raise EngineError("Transcription engine failed", gpu_error=True)
+    if result.cancelled:
+        raise EngineError("Transcription cancelled", cancelled=True)
+    if result.exit_code:
+        raise EngineError("Transcription engine failed", gpu_error=state.gpu_error)
+    # The Windows CPU-only package with -ng omits the backend banner and cannot
+    # load a GPU backend; the Mac CPU package prints "no GPU found". A GPU request
+    # is accepted only when stderr shows that exact backend was selected.
+    if (backend != "cpu" and state.backend != backend) or (
+        backend == "cpu" and state.backend not in (None, "cpu")
+    ):
+        raise EngineError("Requested backend was not selected", gpu_error=backend != "cpu")
+    # Metal failure lines are anchored to known ggml messages, so a reported
+    # command buffer failure fails the GPU run even when the exit code is zero.
+    if backend == "metal" and state.gpu_error:
+        raise EngineError("Transcription engine failed", gpu_error=True)
 
 
 def run_whisper(
@@ -290,39 +388,12 @@ def run_whisper(
         timeout_sec=timeout_sec,
         on_poll=publish_progress,
     )
-    # A Metal run whose stderr showed a GPU the engine cannot use, or a failed
-    # Metal command, fails on the GPU whether it was stopped or exited itself.
-    # A user cancel still wins. Other backends never consult the cancel here.
-    if backend == "metal" and not (cancel is not None and cancel.is_set()):
-        if state.metal_unsupported:
-            raise EngineError(
-                "GPU cannot run the Metal engine",
-                gpu_error=True,
-                unsupported_gpu=True,
-                device_name=state.device_name,
-            )
-        if state.gpu_error:
-            raise EngineError("Transcription engine failed", gpu_error=True)
-    if result.cancelled:
-        raise EngineError("Transcription cancelled", cancelled=True)
-    if result.exit_code:
-        raise EngineError("Transcription engine failed", gpu_error=state.gpu_error)
-    # The Windows CPU-only package with -ng omits the backend banner and cannot
-    # load a GPU backend; the Mac CPU package prints "no GPU found". A GPU request
-    # is accepted only when stderr shows that exact backend was selected.
-    if (backend != "cpu" and state.backend != backend) or (
-        backend == "cpu" and state.backend not in (None, "cpu")
-    ):
-        raise EngineError("Requested backend was not selected", gpu_error=backend != "cpu")
-    # Metal failure lines are anchored to known ggml messages, so a reported
-    # command buffer failure fails the GPU run even when the exit code is zero.
-    if backend == "metal" and state.gpu_error:
-        raise EngineError("Transcription engine failed", gpu_error=True)
+    check_engine_run(result, state, backend, cancel)
     output = Path(str(output_stem) + ".json")
     if not output.is_file():
         raise EngineError("Transcription output missing")
     try:
-        transcript = parse_whisper_json(
+        transcript, bad_bytes = read_whisper_json(
             output,
             model_id=model_id,
             task=task,
@@ -338,4 +409,5 @@ def run_whisper(
         timings_ms=state.timings_ms,
         text_context=state.text_context,
         device_name=state.device_name,
+        bad_bytes=bad_bytes,
     )

@@ -65,13 +65,20 @@ def format_size(size_bytes: int) -> str:
     return M.format_size(size_bytes)
 
 
+def bundled_ids(registry: ModelRegistry) -> frozenset[str]:
+    """Extension models shipped in the app: never downloaded, removed or listed here."""
+    return frozenset(key for key, item in registry.manifest.extra.items() if item.folder)
+
+
 def model_files(registry: ModelRegistry) -> dict[str, tuple[str, int]]:
+    """The files the model manager lists, downloads and removes."""
     result = {
         key: (item.file_name, item.size_bytes) for key, item in registry.manifest.models.items()
     }
     result[VOICE_ID] = (registry.manifest.vad_file_name, registry.manifest.vad_size_bytes)
     for key, item in registry.manifest.extra.items():
-        result[key] = (item.file_name, item.size_bytes)
+        if item.folder is None:
+            result[key] = (item.file_name, item.size_bytes)
     return result
 
 

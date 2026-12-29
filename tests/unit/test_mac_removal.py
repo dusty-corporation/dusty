@@ -108,6 +108,22 @@ def test_unknown_files_are_kept_and_reported(tmp_path):
 
 
 @mac_owner_checks
+@pytest.mark.parametrize("remove_models", [False, True])
+def test_files_an_extension_keeps_are_removed_and_nothing_is_reported(
+    tmp_path, outside, remove_models
+):
+    from dusty import extensions
+
+    root = data_folder(tmp_path)
+    (root / "extension-state.dat").write_text("synthetic extension state", encoding="utf-8")
+    with extensions.use(extensions.Extensions(data_files=["extension-state.dat"])):
+        assert remove_data(paths_for(root), remove_models=remove_models)
+    assert not (root / "extension-state.dat").exists()
+    assert finished(root, remove_models=remove_models)
+    untouched(outside)
+
+
+@mac_owner_checks
 def test_an_output_folder_inside_the_data_folder_stops_all_removal(tmp_path):
     inside = tmp_path / "Library/Application Support/Dusty/transcripts"
     root = data_folder(tmp_path, output_dir=str(inside))

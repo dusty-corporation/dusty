@@ -19,7 +19,8 @@ from cyclonedx.schema import SchemaVersion
 from cyclonedx.validation.json import JsonStrictValidator
 
 from tools.check_licenses import PYINSTALLER_BOOTLOADER, normalized
-from tools.helper_programs import load_programs
+from tools.extension_files import bundled_models, shipped_licenses
+from tools.helper_programs import load_programs, load_ready_made_programs
 from tools.stage_microsoft_runtime import is_crt
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +50,40 @@ def copyright_from_pe(path: Path) -> str:
                     if value:
                         return value.decode("utf-8", "replace")
     return "See retained upstream copyright notices"
+
+
+def ready_made_keys(relative: str, natives) -> set[str]:  # noqa: ANN001
+    """The notice keys of an add-on ready-made program's file, bin/<folder>/<file>; none
+    for any other file (tools/helper_programs.py)."""
+    for program in natives:
+        if relative.startswith(f"bin/{program.folder}/") and relative.count("/") == 2:
+            return {notice.key for notice in program.notices}
+    return set()
+
+
+def ready_made_components(natives, root: Path = ROOT) -> dict[str, dict]:  # noqa: ANN001
+    """One component per notice of an add-on ready-made program, versioned by the
+    source commit its Windows files were built from."""
+    found = {}
+    for program in natives:
+        pins = json.loads((root / program.pins).read_text(encoding="utf-8"))
+        commit = pins.get("platforms", {}).get("win32", {}).get("source_commit", "")
+        for notice in program.notices:
+            version = f"source {commit[:12]}" if commit else "pinned build"
+            found[notice.key] = component(notice.key, version, notice.license, notice.url)
+    return found
+
+
+def static_runtime_components(relative: str, programs) -> dict[str, dict]:
+    """The static runtimes a program names for this bundle file, as components."""
+    return {
+        runtime.key: component(
+            runtime.key, runtime.version, runtime.license, runtime.source, linkage="static"
+        )
+        for program in programs
+        for runtime in program.static_runtimes
+        if any(relative == f"{program.name}/{path}" for path, _ in runtime.files)
+    }
 
 
 def clean_buildconf(text: str) -> str:
@@ -201,6 +236,7 @@ def generate(bundle: Path, analysis_path: Path, output: Path) -> dict:
     origins = {}
     # Add-on helper programs are recorded like the GUI and the downloader.
     programs = load_programs()
+    natives = load_ready_made_programs()
     for runtime, prefix in (
         ("gui", "dusty"),
         ("fetch", "dusty-fetch"),
@@ -253,6 +289,20 @@ def generate(bundle: Path, analysis_path: Path, output: Path) -> dict:
         if source.is_file():
             shutil.copy2(source, licenses / name)
 
+    # An extension model the app ships is its own component, from its pinned entry.
+    shipped = {f"resources/{model.path}": model for model in bundled_models(ROOT / "resources")}
+    for model in shipped.values():
+        texts = licenses / shipped_licenses(model)
+        components[model.notice.title] = component(
+            model.notice.title,
+            f"SHA-256 {model.sha256[:16]}",
+            model.notice.license,
+            model.notice.source,
+            kind="data",
+            texts=sorted(
+                path.relative_to(licenses).as_posix() for path in texts.rglob("*") if path.is_file()
+            ),
+        )
     files: list[dict] = []
     for path in sorted(bundle.rglob("*")):
         if not path.is_file() or path == bundle / "THIRD_PARTY_NOTICES.md":
@@ -261,6 +311,9 @@ def generate(bundle: Path, analysis_path: Path, output: Path) -> dict:
         if relative in set(executables.values()):
             keys = {"dusty", "cpython", "pyinstaller-bootloader", "pyinstaller-runtime-hooks"}
             keys.update(item["component"] for item in embedded if item["executable"] == relative)
+        elif ready_made_keys(relative, natives):
+            keys = ready_made_keys(relative, natives)
+            components.update(ready_made_components(natives))
         elif relative.startswith("bin/"):
             keys = {"ffmpeg" if relative.startswith("bin/ffmpeg/") else "whisper.cpp"}
             if relative in {"bin/ffmpeg/ffmpeg.exe", "bin/ffmpeg/ffprobe.exe"}:
@@ -269,6 +322,8 @@ def generate(bundle: Path, analysis_path: Path, output: Path) -> dict:
             keys = {"jfk-fixture"}
         elif relative.startswith("resources/tls/") and relative.endswith(".pem"):
             keys = {"public-ca-certificates"}
+        elif relative in shipped:
+            keys = {shipped[relative].notice.title}
         elif relative.startswith(("resources/", "licenses/")):
             keys = {"dusty"}  # Documentation/data, original third-party attribution is retained.
         elif path.name == "base_library.zip":
@@ -276,6 +331,10 @@ def generate(bundle: Path, analysis_path: Path, output: Path) -> dict:
         else:
             source = origins.get(relative.lower())
             keys = {owner(source or str(path))}
+        # A compiler runtime linked into this file, which its program names.
+        runtimes = static_runtime_components(relative, programs)
+        components.update(runtimes)
+        keys.update(runtimes)
         files.append(
             {
                 "path": relative,
@@ -319,10 +378,18 @@ def generate(bundle: Path, analysis_path: Path, output: Path) -> dict:
         "ffmpeg": "Copyright 2000-2026 the FFmpeg developers; exact build banner retained below",
         "libffi": (licenses / "libffi-MIT.txt").read_text(encoding="utf-8").splitlines()[0],
         "jfk-fixture": "1961 US government work, President John F. Kennedy; public domain",
+        **{
+            model.notice.title: model.notice.copyright
+            for model in bundled_models(ROOT / "resources")
+        },
     }
     crypto = next((bundle / "dusty-fetch").rglob("libcrypto*.dll"), None)
     if crypto:
         copyright_text["openssl"] = copyright_from_pe(crypto)
+    for program in programs:
+        copyright_text.update({item.key: item.copyright for item in program.static_runtimes})
+    for ready_made_program in natives:
+        copyright_text.update({item.key: item.copyright for item in ready_made_program.notices})
     for item in sorted(components.values(), key=lambda item: item["name"]):
         item["copyright"] = copyright_text.get(item["name"], "See retained upstream notices")
         lines.append(

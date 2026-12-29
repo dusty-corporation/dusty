@@ -89,3 +89,19 @@ queues, settings, outputs, devcli) and `tests/unit/test_gui_transcript_extras.py
 platform neutral and run in the Windows `checks` job and the Mac suite.
 Person checks still open: the highlight and Navigation pane in Word on Windows
 and Mac, and Pages.
+
+## Words with times in JSON, and caption times
+
+Decided in ADR 0050 from a measurement on 16 English meeting excerpts.
+
+- **Words with times in JSON** (Advanced, off by default, usable when JSON is chosen)
+  adds `"words"` to each segment: `text`, `start` and `end` in seconds (null where the
+  engine gave none), and `confidence` only where it is measured. Files become about ten
+  times larger. Off, JSON is byte for byte as before.
+- **The schema number stays 1.** `words` is an optional field of schema 1, as the fields
+  of extensions are. The number changes only when a field gets a new name, is removed
+  or changes meaning, so a reader of schema 1 reads every file.
+- **Captions keep letter timing for Whisper:** its words' times were not clearly closer
+  to the speech than spreading a segment's time by letter count. An engine whose words'
+  times were measured clearly closer sets `caption_times` to "words"
+  (`src/dusty/export/formats.py`, `_word_cues`).

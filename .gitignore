@@ -10,3 +10,4 @@ dist/
 build/
 desktop.ini
 Thumbs.db
+resources/**/*.onnx

@@ -141,8 +141,11 @@ def valid_source(source: Path, redist: Path) -> bool:
 
 
 def stage(bundle: Path, redist: Path, receipt: Path) -> None:
+    from tools.helper_programs import approved_vendor_pe, load_programs
+
     records: list[dict] = []
     pins = runtime_pins()
+    programs = load_programs()
     # Prune unreferenced CRTs before recording imports, then inspect the final set.
     importers = crt_importers(bundle)
     for target in sorted(bundle.rglob("*")):
@@ -196,7 +199,9 @@ def stage(bundle: Path, redist: Path, receipt: Path) -> None:
                     "basis": "VS2022-Community-section-4/Visual-C++-Runtime-Files",
                 }
             )
-        elif microsoft_vendor(target):
+        elif microsoft_vendor(target) and not approved_vendor_pe(
+            target.relative_to(bundle).as_posix(), sha256(target), programs
+        ):
             raise ValueError(f"Unapproved Microsoft PE in bundle: {target.relative_to(bundle)}")
     importers = crt_importers(bundle)
     names = {item["path"].split("/")[0] + "/" + Path(item["path"]).name.lower() for item in records}

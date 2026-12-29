@@ -8,6 +8,30 @@ from dusty.models import load_manifest
 from dusty.runtime_paths import RuntimePaths
 from dusty.work_area import canonical, cleanup_owned, linked, protected_paths
 
+# A file an extension keeps in the data folder: one plain name, never a path.
+# No trailing dot either: Windows drops it and would name another file.
+EXTENSION_DATA_FILE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?")
+
+
+def extension_data_files(root: Path) -> list[Path]:
+    """Files the installed extension keeps at the top of the data folder.
+
+    They are removed with Dusty's own files, with or without models. A name
+    that is not one plain file name is ignored, so its file stays like any
+    unknown file. An extension that cannot load names nothing.
+    """
+    from dusty import extensions
+
+    try:
+        names = list(extensions.active().data_files)
+    except Exception:  # Its files are then unknown files, kept and reported.
+        return []
+    return [
+        root / name
+        for name in names
+        if isinstance(name, str) and EXTENSION_DATA_FILE.fullmatch(name) is not None
+    ]
+
 
 def uninstall_allowed(paths: RuntimePaths) -> bool:
     """Inno must not remove registered payload inside a protected destination."""
@@ -65,7 +89,7 @@ def _cleanup(paths: RuntimePaths, *, remove_models: bool) -> bool:
         owned_root = canonical(root)
         if any(p.is_relative_to(owned_root) for p in protected):
             return False
-        candidates = list(metadata)
+        candidates = list(metadata) + extension_data_files(root)
         candidates += [
             p for p in (root / "logs").glob("*") if re.fullmatch(r"dusty\.log(?:\.[1-5])?", p.name)
         ]

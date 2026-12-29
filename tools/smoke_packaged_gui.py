@@ -9,10 +9,16 @@ import time
 from pathlib import Path
 
 
-def main() -> None:
+def options(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
-    args = parser.parse_args()
+    # Another build may name its window (docs/dev/extensions.md); Dusty's by default.
+    parser.add_argument("--title", default="Dusty", help="the main window's exact title")
+    return parser.parse_args(argv)
+
+
+def main() -> None:
+    args = options()
     root = Path(__file__).resolve().parents[1]
     profile = root / "build/packaged-gui/user"
     (profile / "Dusty").mkdir(parents=True, exist_ok=True)
@@ -41,7 +47,7 @@ def main() -> None:
         api.GetWindowThreadProcessId(handle, ctypes.byref(pid))
         title = ctypes.create_unicode_buffer(256)
         api.GetWindowTextW(handle, title, len(title))
-        if pid.value == process.pid and title.value == "Dusty":
+        if pid.value == process.pid and title.value == args.title:
             windows.append(handle)
         return True
 
@@ -56,7 +62,7 @@ def main() -> None:
                 print("Packaged Qt window created and closed successfully")
                 return
             time.sleep(0.1)
-        raise RuntimeError("Packaged Qt window was not created")
+        raise RuntimeError(f"Packaged Qt window titled {args.title!r} was not created")
     finally:
         if process.poll() is None:
             process.kill()

@@ -11,7 +11,8 @@ Task = Literal["transcribe", "translate"]
 EXPECTED_IDS = frozenset({"large-v3-turbo-q8_0", "small", "medium", "small.en", "tiny"})
 # Files of extension models (docs/dev/extensions.md). Their catalog files say
 # "kind": "extension", and dusty_fetch accepts this name only from those.
-EXTRA_FILE_NAME = r"dusty-[a-z0-9._-]+\.onnx"
+# An extension model: an ONNX model, or a GGML model for an extension engine.
+EXTRA_FILE_NAME = r"dusty-[a-z0-9._-]+\.(?:onnx|bin)"
 SLOW_WARNING = (
     "Without a compatible graphics processor this model will likely take longer "
     "than the recording itself."
@@ -45,18 +46,50 @@ class ModelManifest:
 
 
 @dataclass(frozen=True)
+class BundledNotice:
+    """Who made a bundled model and under what license, for the notices."""
+
+    title: str
+    license: str
+    copyright: str
+    source: str
+    # A folder of the resources folder with its license files, shipped with it.
+    licenses: str
+
+
+@dataclass(frozen=True)
 class ExtraFile:
     file_name: str
     size_bytes: int
     sha256: str
+    # A bundled model ships in this folder of the app, next to its catalog file,
+    # and is never downloaded or removed; None for a downloaded one.
+    folder: Path | None = None
+    notice: BundledNotice | None = None
 
 
 def _valid_hash(value: str) -> bool:
     return bool(re.fullmatch(r"[0-9a-f]{64}", value))
 
 
+def _bundled_notice(value: object) -> BundledNotice:
+    fields = ("title", "license", "copyright", "source", "licenses")
+    if not isinstance(value, dict) or set(value) != set(fields):
+        raise ValueError("Invalid extension model catalog")
+    if not all(isinstance(value[name], str) and value[name].strip() for name in fields):
+        raise ValueError("Invalid extension model catalog")
+    folder = value["licenses"]
+    if not re.fullmatch(r"[a-z0-9_-]+(?:/[a-z0-9_-]+)*", folder):
+        raise ValueError("Invalid extension model catalog")
+    return BundledNotice(**{name: value[name] for name in fields})
+
+
 def load_extra(path: Path, model_id: str) -> ExtraFile:
-    """One extension model from its catalog file next to the bundled manifest."""
+    """One extension model from its catalog file next to the bundled manifest.
+
+    An entry with ``bundled`` notice fields is shipped next to its catalog file
+    instead of downloaded; size and SHA-256 are still checked before first use.
+    """
     data = json.loads(path.read_text(encoding="utf-8"))
     extension = data.get("schema_version") == 1 and data.get("kind") == "extension"
     entries = data.get("models") if extension else None
@@ -73,7 +106,17 @@ def load_extra(path: Path, model_id: str) -> ExtraFile:
         or entry["size_bytes"] <= 0
     ):
         raise ValueError("Invalid extension model catalog")
-    return ExtraFile(entry["file_name"], entry["size_bytes"], entry["sha256"])
+    if "bundled" not in entry:
+        return ExtraFile(entry["file_name"], entry["size_bytes"], entry["sha256"])
+    if "url" in entry:
+        raise ValueError("A bundled extension model has no download")
+    return ExtraFile(
+        entry["file_name"],
+        entry["size_bytes"],
+        entry["sha256"],
+        folder=path.parent,
+        notice=_bundled_notice(entry["bundled"]),
+    )
 
 
 def load_manifest(path: Path) -> ModelManifest:

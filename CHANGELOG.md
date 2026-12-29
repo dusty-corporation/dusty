@@ -2,7 +2,39 @@
 
 All notable changes to Dusty will be documented here. This project follows Keep a Changelog.
 
-## [1.2.1] - Unreleased
+## [1.3.0] - 2026-12-29
+
+Dusty finds the spoken language more reliably, shows it for each recording, and
+can transcribe a recording again in another language. Installing it over Dusty
+1.2.1 keeps your models, settings and transcripts on Windows and Mac.
+
+### Added
+
+- The Language column shows the language each finished recording was transcribed
+  in. If it is wrong, right-click the recording and choose Run again in another
+  language.
+- Words with times in JSON: an option under Advanced adds each spoken word, with
+  its start and end time, to JSON files, and its confidence where the engine
+  measures one. Off by default; JSON files are about ten times larger with it.
+  The JSON schema stays version 1, so programs that read Dusty's JSON keep
+  working. Captions are timed as before.
+
+### Changed
+
+- For recordings longer than 30 seconds, Auto-detect language now looks for the
+  first speech in the first 10 minutes and recognises the language there.
+  Before, it used the first 30 seconds even when they held only silence or
+  noise, and could take the recording for another language. This usually adds a
+  few seconds per recording and uses the Voice detection model; without that
+  model the language is found as before. It can still be wrong, for example with
+  a strong accent.
+
+### Fixed
+
+- A recording no longer fails when the transcription engine writes a few damaged
+  bytes. Dusty leaves those bytes out and keeps the rest of the transcript.
+
+## [1.2.1] - 2026-11-15
 
 No change for users. Transcripts, settings and saved queues are exactly as in
 Dusty 1.2.0. The source was reorganised internally, and every build is now

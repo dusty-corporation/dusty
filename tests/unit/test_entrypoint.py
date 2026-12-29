@@ -14,7 +14,11 @@ def test_version(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_window_title(qtbot) -> None:
-    window = create_window()
+    from dusty import extensions
+
+    # Dusty's own title; an extension may name the window (docs/dev/extensions.md).
+    with extensions.use(extensions.Extensions()):
+        window = create_window()
     qtbot.addWidget(window)
     window.show()
     assert window.windowTitle() == "Dusty"

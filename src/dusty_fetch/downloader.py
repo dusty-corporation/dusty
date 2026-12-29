@@ -161,7 +161,7 @@ def load_asset(manifest: Path, model_id: str, policy: HostPolicy) -> Asset:
         if data["schema_version"] != 1:
             raise ValueError
         # An extension model's own catalog file says so and has only its
-        # "models" entry; only those may name a dusty-*.onnx file.
+        # "models" entry; only those may name a dusty-*.onnx or dusty-*.bin file.
         extension = data.get("kind") == "extension"
         entries = data["models"] + ([] if extension else data.get("vad", []))
         found = [entry for entry in entries if entry["id"] == model_id]
@@ -175,7 +175,8 @@ def load_asset(manifest: Path, model_id: str, policy: HostPolicy) -> Asset:
             not re.fullmatch(r"[a-z0-9][a-z0-9._+-]{0,63}", model_id)
             or not isinstance(name, str)
             or not re.fullmatch(
-                r"dusty-[a-z0-9._-]+\.onnx" if extension else r"ggml-[A-Za-z0-9._-]+\.bin", name
+                r"dusty-[a-z0-9._-]+\.(?:onnx|bin)" if extension else r"ggml-[A-Za-z0-9._-]+\.bin",
+                name,
             )
             or type(size) is not int
             or not 0 < size < 2**31

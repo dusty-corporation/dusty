@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -27,6 +28,7 @@ def pascal(value: str) -> str:
 # The installer identity of Dusty; another build may pass its own.
 INSTALLER_APP_ID = "{7B3110E8-7983-41AC-A0ED-F6EB13DBB72A}"
 INSTALLER_APP_NAME = "Dusty"
+INSTALLER_FILE_PREFIX = "Dusty"
 
 
 def generate(
@@ -35,7 +37,13 @@ def generate(
     *,
     app_id: str = INSTALLER_APP_ID,
     app_name: str = INSTALLER_APP_NAME,
+    file_prefix: str = INSTALLER_FILE_PREFIX,
 ) -> Path:
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*", file_prefix):
+        raise ValueError("The installer file prefix may hold letters, digits and single hyphens")
+    # The app name also names the shortcuts, so it must be a plain file name.
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*", app_name):
+        raise ValueError("The installer app name may hold letters, digits and single spaces")
     manifest = load_manifest(bundle / "resources/models.json")
     raw = json.loads((bundle / "resources/models.json").read_text(encoding="utf-8"))
     output.mkdir(parents=True, exist_ok=True)
@@ -89,9 +97,16 @@ def generate(
             f"  ModelDetails[{index}] := {detail};",
             f"  AddModelRow({index});",
         ]
-    from tools.helper_programs import load_programs
+    from tools.helper_programs import load_programs, load_ready_made_programs
 
-    programs = load_programs(ROOT)
+    # Add-on helper programs, then each add-on ready-made program's executables as the bundle
+    # holds them under bin/<folder> (check_bundle has matched them to their Windows pins
+    # before the installer is made). Public Dusty has neither.
+    crash_names = [program.name + ".exe" for program in load_programs(ROOT)] + [
+        path.name
+        for program in load_ready_made_programs(ROOT)
+        for path in sorted((bundle / "bin" / program.folder).glob("*.exe"))
+    ]
     template = (ROOT / "installer/dusty.iss.template").read_text(encoding="utf-8")
     template = template.replace(
         "@@WIZARD_CODE@@", (ROOT / "installer/wizard.iss").read_text(encoding="utf-8")
@@ -154,16 +169,26 @@ def generate(
         "INNO_LICENSE": str(ROOT / "packaging/licenses/inno/license.txt"),
         "INSTALLER_NOTICES": str((output / "THIRD_PARTY_NOTICES.md").resolve()),
         "JEDI_SOURCE": str((output / "installer-jedi-source.zip").resolve()),
-        # Add-on helper programs are excluded from Windows Error Reporting like the
-        # five Dusty programs (tools/helper_programs.py); public Dusty has none.
+        # Add-on programs are excluded from Windows Error Reporting like the five Dusty
+        # programs (tools/helper_programs.py); public Dusty has none.
         "EXTRA_CRASH_NAMES": "".join(
-            f"\n    {5 + index}: Result := {pascal(program.name + '.exe')};"
-            for index, program in enumerate(programs)
+            f"\n    {5 + index}: Result := {pascal(name)};"
+            for index, name in enumerate(crash_names)
         ),
-        "LAST_CRASH_INDEX": str(4 + len(programs)),
+        "LAST_CRASH_INDEX": str(4 + len(crash_names)),
         # Inno Setup reads a leading "{" as a constant, so the id's own is doubled.
         "INSTALLER_APP_ID": "{" + app_id if app_id.startswith("{") else app_id,
         "INSTALLER_APP_NAME": app_name,
+        # Another app name replaces Dusty's own shortcuts on install, so an upgrade
+        # from Dusty leaves one of each; Dusty's installer has none of these lines.
+        "INSTALLER_OLD_SHORTCUTS": ""
+        if app_name == INSTALLER_APP_NAME
+        else (
+            "\n[InstallDelete]\n"
+            f'Type: files; Name: "{{userprograms}}\\{INSTALLER_APP_NAME}.lnk"\n'
+            f'Type: files; Name: "{{userdesktop}}\\{INSTALLER_APP_NAME}.lnk"\n'
+        ),
+        "INSTALLER_FILE_PREFIX": file_prefix,
     }
     for key, value in values.items():
         template = template.replace("@@" + key + "@@", value)
@@ -197,11 +222,22 @@ def main() -> None:
         "--app-id", default=INSTALLER_APP_ID, help="installer identity (default: Dusty's)"
     )
     parser.add_argument("--app-name", default=INSTALLER_APP_NAME, help="installed app name")
+    parser.add_argument(
+        "--file-prefix", default=INSTALLER_FILE_PREFIX, help="installer file name prefix"
+    )
     args = parser.parse_args()
     output = args.output.resolve()
     if not output.is_relative_to(ROOT):
         raise ValueError("Installer output must stay in the repository")
-    print(generate(output, args.bundle.resolve(), app_id=args.app_id, app_name=args.app_name))
+    print(
+        generate(
+            output,
+            args.bundle.resolve(),
+            app_id=args.app_id,
+            app_name=args.app_name,
+            file_prefix=args.file_prefix,
+        )
+    )
 
 
 if __name__ == "__main__":

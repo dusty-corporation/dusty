@@ -246,3 +246,26 @@ def test_minutes_range_help_uses_the_computers_digits(window) -> None:
     window.marker_minutes.setLocale(Locale("fa_IR"))
     window.marker_minutes.setValue(6)
     assert "۰٫۵" in window.markers_help.text() and "۱۲۰" in window.markers_help.text()
+
+
+def test_json_words_wait_for_json_and_are_remembered(window, qtbot) -> None:
+    assert not window.json_words.isChecked() and not window.json_words.isEnabled()
+    window.formats["json"].setChecked(True)
+    assert window.json_words.isEnabled()
+    window.json_words.setChecked(True)
+    assert window.batch_options().json_words
+    window.formats["json"].setChecked(False)
+    assert not window.json_words.isEnabled() and not window.batch_options().json_words
+    window.formats["json"].setChecked(True)
+    assert window._save_settings()
+    saved = dict(window.settings)
+    assert saved["json_words"] is True
+    fresh = MainWindow(window.paths, interactive=False)
+    qtbot.addWidget(fresh)
+    fresh.apply_prepared(
+        Prepared(tuple(fresh.registry.manifest.models), False, saved, vad_installed=True)
+    )
+    assert fresh.json_words.isChecked()
+    window.json_words.setChecked(False)
+    assert window._save_settings()
+    assert "json_words" not in window.settings

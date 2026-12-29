@@ -41,8 +41,11 @@ public static class DustyUninstallUi {
   }
 }
 '@
-$p = Start-Process -FilePath $exe -ArgumentList @('/SILENT','/DUSTYCONFIRM=yes','/NORESTART') -PassThru -WindowStyle Hidden
-$tracker = New-UninstallTracker $p
+# The tracker starts the uninstaller itself (suspended, in its job, then resumed). As
+# Start-Process -WindowStyle Hidden did: the first window shown hidden, and the current
+# location as the working directory.
+$tracker = New-UninstallTracker $exe @('/SILENT','/DUSTYCONFIRM=yes','/NORESTART') -WorkingDirectory (Get-Location).ProviderPath -Hidden -WorkerExpected
+$p = $tracker.Root
 $pids = [Collections.Generic.HashSet[int]]::new()
 [void]$pids.Add($p.Id)
 $seen = $false
@@ -74,13 +77,10 @@ try {
             [void][DustyUninstallUi]::SendMessageW($confirm[0],0xF5,[IntPtr]::Zero,[IntPtr]::Zero)
         }
         [void]$p.WaitForExit(100)
-        $p.Refresh()
     }
     Assert-UninstallTrackerExit $tracker 0
     if (-not $p.HasExited -or $p.ExitCode -ne 0 -or -not $seen) { throw ('Interactive uninstall did not complete with one custom confirmation; ' + $pending) }
     @{custom_confirmation=1;generic_confirmation=0;keep_models_choice='passed'} | ConvertTo-Json | Set-Content -LiteralPath $Output -Encoding utf8NoBOM
 } finally {
-    if (-not $p.HasExited) { $p.Kill($true); $p.WaitForExit() }
-    Close-UninstallTracker $tracker
-    $p.Dispose()
+    Close-UninstallTracker $tracker # ends whatever of the tree still runs
 }

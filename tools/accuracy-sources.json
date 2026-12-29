@@ -1,0 +1,496 @@
+{
+ "about": "The fixed public set of tools/accuracy_check.py (docs/dev/engine-accuracy.md). Version 1: AMI and EdAcc tuning items and the LibriVox chapter. Sizes and SHA-256 are of the files the tool reads; the archives they come from are pinned under archives.",
+ "archives": {
+  "edacc/edacc_v1.0.tar.gz": {
+   "bytes": 5916732170,
+   "sha256": "428e5b5d678ee2dba9ec7362878324a2e5fac1f13ac7b7266cacbcade52bb61b"
+  }
+ },
+ "files": {
+  "ami/ES2002c.Array1-01.wav": {
+   "bytes": 77558826,
+   "sha256": "7bba40050ef197a039b2bb4e620d620cb7bdfa0e0623a0f34a9daa07d65bb6bc"
+  },
+  "ami/ES2002c.Mix-Headset.wav": {
+   "bytes": 77557804,
+   "sha256": "8aa5dca8a0d31aaa596ecec8e0d7d8df1646fd4328d2740b287650d8012412df"
+  },
+  "ami/ES2008c.Array1-01.wav": {
+   "bytes": 67283926,
+   "sha256": "97c8434072db5c2720bf390077d220abbcd16d509c1ece3f3556d41a1682a508"
+  },
+  "ami/ES2008c.Mix-Headset.wav": {
+   "bytes": 67283926,
+   "sha256": "99d48ed73a4602a34a507133a65dcacf1159d89be16ae72b264a8897a5436fce"
+  },
+  "ami/ES2011c.Array1-01.wav": {
+   "bytes": 51714092,
+   "sha256": "6bc15f79d36d630c681c640c6dedf51a19fd18ffda894f89804a380222f86e4c"
+  },
+  "ami/ES2011c.Mix-Headset.wav": {
+   "bytes": 51714092,
+   "sha256": "8c2d75e76817ab770ccab71e48e1d41e62729992e6f928bf2a6a8a4bd381e111"
+  },
+  "ami/IB4003.Array1-01.wav": {
+   "bytes": 64749702,
+   "sha256": "c9904b7c544eb2acec78ccfbe2567840172162686f26bba34b0a35d021be02d0"
+  },
+  "ami/IB4003.Mix-Headset.wav": {
+   "bytes": 64744152,
+   "sha256": "a28e876a8dc3ed076ce38a167d8de4cc1d3ff8c0b5142c57d4c194ece7752fc2"
+  },
+  "ami/IN1005.Array1-01.wav": {
+   "bytes": 89565400,
+   "sha256": "708658b438611ff3f3b4d9ad8bd67a21185d59c6de8dae4babd8a5c4879a9d9c"
+  },
+  "ami/IN1005.Mix-Headset.wav": {
+   "bytes": 89562668,
+   "sha256": "e00cac97fd5dbab71397e6eb32f871f3f8c2b6e59c5581d9e37bf209bbfefc7c"
+  },
+  "ami/IN1008.Array1-01.wav": {
+   "bytes": 109305388,
+   "sha256": "99086c77ee5724eeeb6fa90c0775da0952f42fb0f6332f6f1703f987f40a7127"
+  },
+  "ami/IN1008.Mix-Headset.wav": {
+   "bytes": 109302658,
+   "sha256": "550dba8b80571bbf5a2c293fe6d94c76b6b7537b2c7c186ce6908c2496f68eb9"
+  },
+  "ami/IS1007c.Array1-01.wav": {
+   "bytes": 67626429,
+   "sha256": "552c083bba1bb7dbff72412e223bed4ebef04abb9f7dd433137ba576ba722ba9"
+  },
+  "ami/IS1007c.Mix-Headset.wav": {
+   "bytes": 67622759,
+   "sha256": "ccc56bb3980c1027e8ff313e018a8b53c2bd730f1a378f4870e3371616e2ed1f"
+  },
+  "ami/TS3005c.Array1-01.wav": {
+   "bytes": 76896044,
+   "sha256": "99d2afb85ebf2193102804dc4006d73bb17f3f0102eb731e1a9f7345a8c93bf7"
+  },
+  "ami/TS3005c.Mix-Headset.wav": {
+   "bytes": 76896044,
+   "sha256": "ea98038a538ccec3bfc017192f3f0f5282ead185f35c6b6c4bcca890b867832b"
+  },
+  "ami/ami_public_manual_1.6.1.zip": {
+   "bytes": 22887785,
+   "sha256": "b7907a5b7cdb44b0246c4cd99049568150d88a39a641a737c67aadefb5a9d87b"
+  },
+  "edacc/edacc_v1.0/data/EDACC-C01.wav": {
+   "bytes": 78092366,
+   "sha256": "c9214cc1d4273ac2f43855732471ce7ad7b16c96bb3349adb865b5939c2f02ff"
+  },
+  "edacc/edacc_v1.0/data/EDACC-C03.wav": {
+   "bytes": 56522830,
+   "sha256": "2d68638d654325ae1cc2c1c98645960a227bf3722ff8574a0fb239e65803b5e6"
+  },
+  "edacc/edacc_v1.0/data/EDACC-C10.wav": {
+   "bytes": 54538318,
+   "sha256": "0ed21585eb0e4b782d6a6cd579249f4dc248c6eda67de5b62a72196200f5945a"
+  },
+  "edacc/edacc_v1.0/data/EDACC-C20.wav": {
+   "bytes": 135204942,
+   "sha256": "12753271ba74b237381ab769c2eaf6e660d2c1f8b2302ad0dd6cc6b72b9c22da"
+  },
+  "edacc/edacc_v1.0/data/EDACC-C25.wav": {
+   "bytes": 82038862,
+   "sha256": "2d25ed3408ed74db28203176e7de0fd11862008b1aaa95918933d4715900ce39"
+  },
+  "edacc/edacc_v1.0/data/EDACC-C28.wav": {
+   "bytes": 67262542,
+   "sha256": "dcdcb640a304a704a4d2a6892822b69c6c405009b0d8b2e5ebeb18b29432cd99"
+  },
+  "edacc/edacc_v1.0/data/EDACC-C34.wav": {
+   "bytes": 98281550,
+   "sha256": "734cae53ca4e370f43dca2b6870cad4089d90ad8844b571534e2d4a40dd13eb7"
+  },
+  "edacc/edacc_v1.0/data/EDACC-C45.wav": {
+   "bytes": 133587022,
+   "sha256": "4a02c5b5f66c40f3d99be8e14cf97c1f7a7be9eebb9272c4fea0eaadee1e88e2"
+  },
+  "edacc/edacc_v1.0/dev/segments": {
+   "bytes": 456611,
+   "sha256": "12a259ede604362eb51c1cc88eb08e07c1c32108b5f8f6b1ccf95dd2e0a60e62"
+  },
+  "edacc/edacc_v1.0/dev/text": {
+   "bytes": 964036,
+   "sha256": "b5a37c175606132a4214302e37bc755200d32d7d21c7962e90ff2230ce564a16"
+  },
+  "edacc/edacc_v1.0/test/segments": {
+   "bytes": 450255,
+   "sha256": "357639399925270509eae544a34fad33ff7b04853159c62e08520740f16e838c"
+  },
+  "edacc/edacc_v1.0/test/text": {
+   "bytes": 1004822,
+   "sha256": "b9b616d09db7da3dc0bc851e581a5993231acc8fc1cfb2efbf41b04fac76059a"
+  }
+ },
+ "items": [
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/ES2002c.Array1-01.wav",
+   "collection": "meeting, distant",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g01",
+   "item": "ami-ES2002c-distant",
+   "meeting": "ES2002c",
+   "references_sha256": "d607ae0b3dbb94396ed958f4fb2a66c4dac0d4ac15d9d69317c95944196955c0",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/ES2002c.Mix-Headset.wav",
+   "collection": "meeting, headset",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g01",
+   "item": "ami-ES2002c-headset",
+   "meeting": "ES2002c",
+   "references_sha256": "d607ae0b3dbb94396ed958f4fb2a66c4dac0d4ac15d9d69317c95944196955c0",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/ES2008c.Array1-01.wav",
+   "collection": "meeting, distant",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g02",
+   "item": "ami-ES2008c-distant",
+   "meeting": "ES2008c",
+   "references_sha256": "fc8a84a6404814a23a206626bef4a6ad3f4328fcae5f338ef00a50b1f30a2e4c",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/ES2008c.Mix-Headset.wav",
+   "collection": "meeting, headset",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g02",
+   "item": "ami-ES2008c-headset",
+   "meeting": "ES2008c",
+   "references_sha256": "fc8a84a6404814a23a206626bef4a6ad3f4328fcae5f338ef00a50b1f30a2e4c",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/ES2011c.Array1-01.wav",
+   "collection": "meeting, distant",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g03",
+   "item": "ami-ES2011c-distant",
+   "meeting": "ES2011c",
+   "references_sha256": "f218351e71a82b1b9ba121e35119fb1cd6fdf37a4d62c38d5802b47ada799570",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/ES2011c.Mix-Headset.wav",
+   "collection": "meeting, headset",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g03",
+   "item": "ami-ES2011c-headset",
+   "meeting": "ES2011c",
+   "references_sha256": "f218351e71a82b1b9ba121e35119fb1cd6fdf37a4d62c38d5802b47ada799570",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/IB4003.Array1-01.wav",
+   "collection": "meeting, distant",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g04",
+   "item": "ami-IB4003-distant",
+   "meeting": "IB4003",
+   "references_sha256": "09885230cd83de556bffbef7923af845c4819314a7115fe640e7b2baf5fcd8e2",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/IB4003.Mix-Headset.wav",
+   "collection": "meeting, headset",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g04",
+   "item": "ami-IB4003-headset",
+   "meeting": "IB4003",
+   "references_sha256": "09885230cd83de556bffbef7923af845c4819314a7115fe640e7b2baf5fcd8e2",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/IN1005.Array1-01.wav",
+   "collection": "meeting, distant",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g05",
+   "item": "ami-IN1005-distant",
+   "meeting": "IN1005",
+   "references_sha256": "0f40a1f8499fdc9cb6ceb93bda4f87e871c906a778df4a03812e05d277eb164e",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/IN1005.Mix-Headset.wav",
+   "collection": "meeting, headset",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g05",
+   "item": "ami-IN1005-headset",
+   "meeting": "IN1005",
+   "references_sha256": "0f40a1f8499fdc9cb6ceb93bda4f87e871c906a778df4a03812e05d277eb164e",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/IN1008.Array1-01.wav",
+   "collection": "meeting, distant",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g06",
+   "item": "ami-IN1008-distant",
+   "meeting": "IN1008",
+   "references_sha256": "abd74a4de39af84957f40619235590cdf622b957914ce55d3adf7231ce785ec3",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/IN1008.Mix-Headset.wav",
+   "collection": "meeting, headset",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g06",
+   "item": "ami-IN1008-headset",
+   "meeting": "IN1008",
+   "references_sha256": "abd74a4de39af84957f40619235590cdf622b957914ce55d3adf7231ce785ec3",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/IS1007c.Array1-01.wav",
+   "collection": "meeting, distant",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g07",
+   "item": "ami-IS1007c-distant",
+   "meeting": "IS1007c",
+   "references_sha256": "cae953e147a044c13039d07cc8ca80df758dad3bed8cea854e982e7b14b30474",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/IS1007c.Mix-Headset.wav",
+   "collection": "meeting, headset",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g07",
+   "item": "ami-IS1007c-headset",
+   "meeting": "IS1007c",
+   "references_sha256": "cae953e147a044c13039d07cc8ca80df758dad3bed8cea854e982e7b14b30474",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/TS3005c.Array1-01.wav",
+   "collection": "meeting, distant",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g08",
+   "item": "ami-TS3005c-distant",
+   "meeting": "TS3005c",
+   "references_sha256": "7e5e2e718fa130f04663554f2cc043ac9c4b24be658bf6346e1d6e6d72f96059",
+   "source": "ami"
+  },
+  {
+   "annotations": "ami/ami_public_manual_1.6.1.zip",
+   "audio": "ami/TS3005c.Mix-Headset.wav",
+   "collection": "meeting, headset",
+   "excerpt": [
+    300.0,
+    780.0
+   ],
+   "group": "g08",
+   "item": "ami-TS3005c-headset",
+   "meeting": "TS3005c",
+   "references_sha256": "7e5e2e718fa130f04663554f2cc043ac9c4b24be658bf6346e1d6e6d72f96059",
+   "source": "ami"
+  },
+  {
+   "annotations": "edacc/edacc_v1.0",
+   "audio": "edacc/edacc_v1.0/data/EDACC-C01.wav",
+   "collection": "conversation",
+   "excerpt": [
+    120.0,
+    600.0
+   ],
+   "group": "g09",
+   "item": "edacc-EDACC-C01",
+   "recording": "EDACC-C01",
+   "references_sha256": "fd2af121a36171fe4a7b29bc02aa0b1895e228832257a9611dce7e23a21d1205",
+   "source": "edacc"
+  },
+  {
+   "annotations": "edacc/edacc_v1.0",
+   "audio": "edacc/edacc_v1.0/data/EDACC-C03.wav",
+   "collection": "conversation",
+   "excerpt": [
+    120.0,
+    600.0
+   ],
+   "group": "g10",
+   "item": "edacc-EDACC-C03",
+   "recording": "EDACC-C03",
+   "references_sha256": "86f96c40132fe529900f637f6b766ed80a72c6087549e27e0858c8e31272ac4d",
+   "source": "edacc"
+  },
+  {
+   "annotations": "edacc/edacc_v1.0",
+   "audio": "edacc/edacc_v1.0/data/EDACC-C10.wav",
+   "collection": "conversation",
+   "excerpt": [
+    120.0,
+    600.0
+   ],
+   "group": "g11",
+   "item": "edacc-EDACC-C10",
+   "recording": "EDACC-C10",
+   "references_sha256": "4ed182673baf0c0517fc9427aeaecf4b99c78830811cd8c657cf68b7ebc65ee2",
+   "source": "edacc"
+  },
+  {
+   "annotations": "edacc/edacc_v1.0",
+   "audio": "edacc/edacc_v1.0/data/EDACC-C20.wav",
+   "collection": "conversation",
+   "excerpt": [
+    120.0,
+    600.0
+   ],
+   "group": "g12",
+   "item": "edacc-EDACC-C20",
+   "recording": "EDACC-C20",
+   "references_sha256": "c5edc742d606ecfa02d2fa78fb0f6e3f0a09e1a7ef7d6632eaba61a6a4794691",
+   "source": "edacc"
+  },
+  {
+   "annotations": "edacc/edacc_v1.0",
+   "audio": "edacc/edacc_v1.0/data/EDACC-C25.wav",
+   "collection": "conversation",
+   "excerpt": [
+    120.0,
+    600.0
+   ],
+   "group": "g13",
+   "item": "edacc-EDACC-C25",
+   "recording": "EDACC-C25",
+   "references_sha256": "2c3efd685228852710600f4d6efc4d46f8c304281c69e5895e98863ba912b225",
+   "source": "edacc"
+  },
+  {
+   "annotations": "edacc/edacc_v1.0",
+   "audio": "edacc/edacc_v1.0/data/EDACC-C28.wav",
+   "collection": "conversation",
+   "excerpt": [
+    120.0,
+    600.0
+   ],
+   "group": "g14",
+   "item": "edacc-EDACC-C28",
+   "recording": "EDACC-C28",
+   "references_sha256": "f353424472547bbb4cf8e8ad632926b80bf23485f3e824ff29ecca23a630ffbd",
+   "source": "edacc"
+  },
+  {
+   "annotations": "edacc/edacc_v1.0",
+   "audio": "edacc/edacc_v1.0/data/EDACC-C34.wav",
+   "collection": "conversation",
+   "excerpt": [
+    120.0,
+    600.0
+   ],
+   "group": "g15",
+   "item": "edacc-EDACC-C34",
+   "recording": "EDACC-C34",
+   "references_sha256": "fda69e45c8813462a14ab3fbdda6eee66410f4d62fd7220d9b83ecca011b8a83",
+   "source": "edacc"
+  },
+  {
+   "annotations": "edacc/edacc_v1.0",
+   "audio": "edacc/edacc_v1.0/data/EDACC-C45.wav",
+   "collection": "conversation",
+   "excerpt": [
+    120.0,
+    600.0
+   ],
+   "group": "g16",
+   "item": "edacc-EDACC-C45",
+   "recording": "EDACC-C45",
+   "references_sha256": "a4ad1cf624e2295e17b82ff58cb9102055ee130cbeba98596389da0f97755748",
+   "source": "edacc"
+  },
+  {
+   "audio": "tests/fixtures/audio/bench/swineherd.mp3",
+   "collection": "read",
+   "group": "g17",
+   "item": "librivox-swineherd",
+   "reference": "tests/fixtures/audio/bench/swineherd-reference.txt",
+   "references_sha256": "7959c28bb194ff2178bacfa4f0f0873facf45c973df69c8f4c1c3500838b0f89",
+   "source": "librivox",
+   "spans": "tests/fixtures/audio/bench/swineherd-scored-spans.json"
+  }
+ ],
+ "sources": {
+  "ami": {
+   "licence": "CC BY 4.0",
+   "name": "AMI Meeting Corpus, headset mix and first array microphone, manual annotations 1.6.1",
+   "page": "https://groups.inf.ed.ac.uk/ami/corpus/",
+   "publisher": "University of Edinburgh"
+  },
+  "edacc": {
+   "licence": "CC BY-SA 4.0",
+   "name": "Edinburgh International Accents of English Corpus (EdAcc) v1.0",
+   "page": "https://datashare.ed.ac.uk/handle/10283/8983",
+   "publisher": "University of Edinburgh"
+  },
+  "librivox": {
+   "licence": "public domain in the United States",
+   "name": "The Swineherd, H. C. Andersen, read by Phil Chenevert for LibriVox; text from Project Gutenberg eBook 1597",
+   "page": "https://librivox.org/the-little-match-girl-by-hans-christian-andersen/",
+   "publisher": "LibriVox"
+  }
+ },
+ "version": 1
+}

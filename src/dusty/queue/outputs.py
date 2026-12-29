@@ -118,7 +118,9 @@ def _render(fmt: str, job: Job, options: BatchOptions, transcript: Transcript) -
     decorations = extensions.active().decorations_for(transcript)
     labels = labels_for(transcript, decorations)
     if fmt == "json":
-        return render_json(transcript, job.source, decorations=decorations)
+        return render_json(
+            transcript, job.source, decorations=decorations, words=options.json_words
+        )
     extras = TextExtras.choose(
         time_markers=options.time_markers,
         marker_minutes=options.marker_minutes,

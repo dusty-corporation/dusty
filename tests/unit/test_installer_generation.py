@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -289,23 +290,38 @@ def test_silent_test_failure_has_nonzero_completion_without_false_gpu_result():
     assert "WithoutButton.Visible := True" in failure
 
 
-@pytest.mark.parametrize("helpers", [(), ("dusty-notes",)], ids=["public", "with a helper"])
+@pytest.mark.parametrize(
+    ("helpers", "ready_made"),
+    [((), False), (("dusty-notes",), False), (("dusty-notes",), True)],
+    ids=["public", "with a helper", "with a helper and a ready-made program"],
+)
 def test_installer_registers_only_its_current_user_wer_names_and_removes_them(
-    tmp_path, monkeypatch, helpers
+    tmp_path, monkeypatch, helpers, ready_made
 ):
     from types import SimpleNamespace
 
     from tools import helper_programs
 
     # Public Dusty registers its five programs, as 1.2.0 did; an add-on helper
-    # program (tools/helper_programs.py) is added after them.
+    # program (tools/helper_programs.py) is added after them, then the executables of an
+    # add-on ready-made program as the bundle holds them under bin/<folder>.
     monkeypatch.setattr(
         helper_programs,
         "load_programs",
         lambda root=None: [SimpleNamespace(name=n) for n in helpers],
     )
+    monkeypatch.setattr(
+        helper_programs,
+        "load_ready_made_programs",
+        lambda root=None: [SimpleNamespace(folder="sample")] if ready_made else [],
+    )
     bundle = tmp_path / "bundle"
     (bundle / "resources").mkdir(parents=True)
+    executables = ("other-tool.exe", "sample-tool.exe") if ready_made else ()
+    if ready_made:
+        (bundle / "bin/sample").mkdir(parents=True)
+        for name in (*executables, "libsample.dll", "sample-tool.txt"):
+            (bundle / "bin/sample" / name).write_bytes(b"x")
     shutil.copyfile(ROOT / "resources/models.json", bundle / "resources/models.json")
     (bundle / "THIRD_PARTY_NOTICES.md").write_text("Audited app notices\n")
     template = generate(tmp_path / "generated", bundle).read_text(encoding="utf-8")
@@ -331,8 +347,9 @@ def test_installer_registers_only_its_current_user_wer_names_and_removes_them(
         "ffmpeg.exe",
         "ffprobe.exe",
         *(f"{name}.exe" for name in helpers),
+        *executables,
     ]
-    last = 4 + len(helpers)
+    last = 4 + len(helpers) + len(executables)
     assert f"array[0..{last}] of Boolean" in template
     assert wizard.count(f"for I := 0 to {last} do") == 2
     assert "AddCrashExclusion(CrashExcludedName(I), False)" in wizard
@@ -345,7 +362,7 @@ def test_installer_registers_only_its_current_user_wer_names_and_removes_them(
 
 
 def test_installer_identity_is_dustys_unless_a_build_passes_another(tmp_path):
-    """Upgrades in place need the same AppId; another edition may pass its own."""
+    """Upgrades in place need the same AppId; another build may pass its own."""
     bundle = tmp_path / "bundle"
     (bundle / "resources").mkdir(parents=True)
     shutil.copyfile(ROOT / "resources/models.json", bundle / "resources/models.json")
@@ -356,3 +373,92 @@ def test_installer_identity_is_dustys_unless_a_build_passes_another(tmp_path):
         tmp_path / "other", bundle, app_id="{00000000-0000-0000-0000-000000000001}", app_name="X"
     ).read_text(encoding="utf-8")
     assert "\nAppId={{00000000-0000-0000-0000-000000000001}\nAppName=X\n" in other
+
+
+def test_installer_file_name_is_dustys_unless_a_build_passes_another(tmp_path):
+    bundle = tmp_path / "bundle"
+    (bundle / "resources").mkdir(parents=True)
+    shutil.copyfile(ROOT / "resources/models.json", bundle / "resources/models.json")
+    (bundle / "THIRD_PARTY_NOTICES.md").write_text("Audited app notices\n")
+    text = generate(tmp_path / "default", bundle).read_text(encoding="utf-8")
+    assert "\nOutputBaseFilename=Dusty-" in text and "-draft-unsigned\n" in text
+    other = generate(tmp_path / "other", bundle, file_prefix="Notes-Edition").read_text(
+        encoding="utf-8"
+    )
+    assert "\nOutputBaseFilename=Notes-Edition-" in other
+    for prefix in ("", "-Notes", "Notes Edition", "Notes\\Edition"):
+        with pytest.raises(ValueError, match="prefix"):
+            generate(tmp_path / "refused", bundle, file_prefix=prefix)
+    script = (ROOT / "tools/build_installer.ps1").read_text(encoding="utf-8")
+    assert "[string]$FilePrefix = ''" in script
+    assert "$identity += @('--file-prefix', $FilePrefix)" in script
+
+
+def test_shortcuts_follow_the_app_name_and_replace_dustys_on_install(tmp_path):
+    bundle = tmp_path / "bundle"
+    (bundle / "resources").mkdir(parents=True)
+    shutil.copyfile(ROOT / "resources/models.json", bundle / "resources/models.json")
+    (bundle / "THIRD_PARTY_NOTICES.md").write_text("Audited app notices\n")
+    dusty = generate(tmp_path / "default", bundle).read_text(encoding="utf-8")
+    assert 'Name: "{userprograms}\\Dusty"; Filename: "{app}\\dusty\\dusty.exe"' in dusty
+    assert "[InstallDelete]" not in dusty
+    other = generate(tmp_path / "other", bundle, app_name="Notes Edition").read_text(
+        encoding="utf-8"
+    )
+    assert 'Name: "{userprograms}\\Notes Edition"; Filename: "{app}\\dusty\\dusty.exe"' in other
+    assert 'Name: "{userdesktop}\\Notes Edition"; Filename:' in other
+    # An upgrade from Dusty leaves one Start menu shortcut, and one on the desktop.
+    assert (
+        '[InstallDelete]\nType: files; Name: "{userprograms}\\Dusty.lnk"\n'
+        'Type: files; Name: "{userdesktop}\\Dusty.lnk"\n'
+    ) in other
+    for name in ("", "Notes\\Edition", "Notes:Edition", " Notes", "Notes  Edition", 'Notes"'):
+        with pytest.raises(ValueError, match="app name"):
+            generate(tmp_path / "refused", bundle, app_name=name)
+
+
+def test_the_packaged_window_smoke_test_takes_another_title():
+    from tools.smoke_packaged_gui import options
+
+    assert options(["dist/Dusty"]).title == "Dusty"
+    assert options(["dist/Dusty", "--title", "Notes Edition"]).title == "Notes Edition"
+
+
+# The installer build runs on disposable CI, or locally only when asked with -Local.
+BUILD_SCRIPT = ROOT / "tools/build_installer.ps1"
+SHELL = shutil.which("pwsh") or shutil.which("powershell")
+REFUSAL = "Compiler bootstrap runs on disposable CI only"
+
+
+@pytest.mark.skipif(SHELL is None, reason="needs PowerShell")
+def test_without_local_the_installer_build_still_refuses_outside_ci() -> None:
+    assert SHELL is not None
+    environment = {key: value for key, value in os.environ.items() if key != "GITHUB_ACTIONS"}
+    done = subprocess.run(
+        [SHELL, "-NoProfile", "-NonInteractive", "-File", str(BUILD_SCRIPT)],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode != 0
+    assert REFUSAL in done.stdout + done.stderr
+
+
+def test_local_installer_builds_use_the_pinned_compiler_portably_and_remove_it() -> None:
+    script = BUILD_SCRIPT.read_text(encoding="utf-8")
+    guard = f"if (-not $Local -and $env:GITHUB_ACTIONS -ne 'true') {{ throw '{REFUSAL}' }}"
+    assert guard in script
+    # The refusal comes before any download, and the script never claims to be CI.
+    assert script.index(guard) < script.index("Invoke-WebRequest")
+    assert "$env:GITHUB_ACTIONS =" not in script
+    # The same hash checked bootstrap, in portable mode, under build/installer.
+    assert script.count("$pins.compiler_sha256") == 2
+    assert "$compilerDir = if ($Local) { Join-Path $work 'inno-6.7.3' }" in script
+    assert "$setupArguments += '/PORTABLE=1'" in script
+    # Removed when the script ends, also when a step fails.
+    cleanup = script[script.index("} finally {") :]
+    assert "if ($Local -and (Test-Path -LiteralPath $compilerDir))" in cleanup
+    assert "Remove-Item -LiteralPath $compilerDir -Recurse -Force" in cleanup

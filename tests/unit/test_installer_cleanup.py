@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from dusty import extensions
 from dusty.installer_cleanup import cleanup
 from dusty.runtime_paths import RuntimePaths
 
@@ -159,3 +160,77 @@ def test_cleanup_preserves_empty_saved_output_folder(tmp_path):
     assert (root / "settings.json").exists()
     assert not cleanup(paths, remove_models=True)
     assert output.is_dir()
+
+
+# Files an extension keeps in the data folder (docs/dev/extensions.md). The
+# extension here is made up, so these tests need no optional feature.
+EXTENSION_FILE = "extension-state.dat"
+
+
+def folder_with_extension_file(tmp_path: Path) -> tuple[Path, RuntimePaths]:
+    root = tmp_path / "Dusty"
+    (root / "models").mkdir(parents=True)
+    (root / "models/ggml-tiny.bin").write_bytes(b"model")
+    (root / "settings.json").write_text(json.dumps({"schema_version": 1}))
+    (root / EXTENSION_FILE).write_text("synthetic extension state")
+    return root, RuntimePaths(tmp_path / "bin", root / "models", ROOT / "resources", root)
+
+
+@pytest.mark.parametrize("remove_models", [False, True])
+def test_cleanup_removes_the_files_an_extension_keeps(tmp_path, remove_models):
+    root, paths = folder_with_extension_file(tmp_path)
+    with extensions.use(extensions.Extensions(data_files=[EXTENSION_FILE])):
+        assert cleanup(paths, remove_models=remove_models)  # Nothing is kept.
+    assert not (root / EXTENSION_FILE).exists()
+    assert not (root / "settings.json").exists()
+    assert (root / "models/ggml-tiny.bin").exists() is not remove_models
+
+
+@pytest.mark.parametrize("remove_models", [False, True])
+def test_without_extensions_that_file_is_kept_and_reported(tmp_path, remove_models):
+    root, paths = folder_with_extension_file(tmp_path)
+    with extensions.use(extensions.Extensions()):
+        assert not cleanup(paths, remove_models=remove_models)
+    assert (root / EXTENSION_FILE).read_text() == "synthetic extension state"
+    assert not (root / "settings.json").exists()
+
+
+def test_an_extension_name_that_is_not_one_plain_file_name_removes_nothing(tmp_path):
+    root, paths = folder_with_extension_file(tmp_path)
+    beside = tmp_path / "beside.dat"
+    beside.write_text("not Dusty's")
+    (root / "folder.dat").mkdir()
+    (root / "folder.dat/inner.dat").write_text("kept")
+    (root / ".hidden.dat").write_text("kept")
+    names = [
+        "../beside.dat",
+        str(beside),
+        "folder.dat/inner.dat",
+        "folder.dat\\inner.dat",
+        "folder.dat",
+        ".hidden.dat",
+        "C:beside.dat",
+        " " + EXTENSION_FILE,
+        EXTENSION_FILE + ".",
+        "",
+        ".",
+        "..",
+    ]
+    with extensions.use(extensions.Extensions(data_files=names)):
+        assert not cleanup(paths, remove_models=False)
+    assert beside.read_text() == "not Dusty's"
+    assert (root / "folder.dat/inner.dat").read_text() == "kept"
+    assert (root / ".hidden.dat").read_text() == "kept"
+    assert (root / EXTENSION_FILE).exists()
+
+
+def test_an_extension_that_cannot_load_names_no_file(tmp_path, monkeypatch):
+    root, paths = folder_with_extension_file(tmp_path)
+
+    def broken() -> extensions.Extensions:
+        raise RuntimeError("synthetic extension failure")
+
+    monkeypatch.setattr(extensions, "active", broken)
+    assert not cleanup(paths, remove_models=False)
+    assert (root / EXTENSION_FILE).exists()
+    assert not (root / "settings.json").exists()
